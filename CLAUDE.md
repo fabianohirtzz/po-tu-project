@@ -206,6 +206,15 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 > `POST` no mesmo endereço (`cfg/inscreve.php` no scratchpad faz GET/POST/DELETE sem imprimir o token).
 > O texto abaixo descreve o robô quando ligado.
 >
+> **Ajustes de 30/11 (no ar, robô ainda desligado):** (1) primeira mensagem `unsupported` de número
+> desconhecido ENTRA no robô: é a resposta do lead à saudação "Preencha o formulário abaixo" do anúncio
+> com formulário, que não chega ao webhook, e a resposta chega sem `referral` (0 de 17 tinham; os 7
+> primeiros contatos `unsupported` de 27/11 eram leads sem resposta). Reação segue com a equipe.
+> (2) **sim/não DIGITADO vale no card de botões sim/não** (`wa_fluxo_opcao_sim_nao`): só card de 2 opções
+> com um rótulo "sim" e outro "não" (5 cards no fluxo real); dúvida ("não sei", "sim, mas só em
+> outubro") segue para o fallback; só com a resposta vazia (clique antigo não é lido). Inverte a
+> antiga trava 20d do `test-wa-motor.php`, a pedido do Fabiano.
+>
 > ### ⚠ ROBÔ DO WHATSAPP ATIVO EM PRODUÇÃO (desde 25/11/2026, ~22h)
 >
 > **O webhook está LIGADO.** O app `4057725214358864` está inscrito na WABA real

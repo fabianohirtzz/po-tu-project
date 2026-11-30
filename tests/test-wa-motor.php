@@ -277,9 +277,9 @@ ok(wa_processar(ev('mensagem', 'na verdade queria falar com a Laís')) === 'cham
 ok($DB['po_wa_conversas'][0]['estado'] === 'humano', 'a conversa passa para a equipe');
 ok(!$DB['po_leads'] || !empty($DB['po_leads'][0]['notas']), 'a ficha, se existir, explica por que');
 
-// --- 10g. PRIMEIRA MENSAGEM QUE O ROBO NAO LE (26/11/2026): "unsupported" e
-// reacao nao sao lead chegando. Fica com a equipe e nao nasce ficha.
-foreach (['unsupported', 'reaction'] as $tp) {
+// --- 10g. PRIMEIRA MENSAGEM QUE O ROBO NAO LE (26/11/2026): reacao nao e
+// lead chegando. Fica com a equipe e nao nasce ficha.
+foreach (['reaction'] as $tp) {
     zera();
     $ENVIADAS = [];
     $acao = wa_processar(ev('mensagem', '', ['tipo_msg' => $tp]));
@@ -287,6 +287,15 @@ foreach (['unsupported', 'reaction'] as $tp) {
     ok(!$ENVIADAS && !$DB['po_leads'], "$tp: nada sai e nao vira lead");
     ok($DB['po_wa_conversas'][0]['estado'] === 'humano', "$tp: a conversa nasce com a equipe");
 }
+// "unsupported" SIM (30/11/2026): e a resposta do lead a saudacao com
+// formulario do anuncio, que chega sem o referral. 7 de 7 em 27/11.
+zera();
+$ENVIADAS = [];
+ok(wa_processar(ev('mensagem', '', ['tipo_msg' => 'unsupported'])) === 'fluxo' && $ENVIADAS, 'unsupported de numero novo entra no fluxo');
+// ...mas so de numero NOVO: conhecido da agenda segue com a equipe
+zera();
+$DB['po_wa_agenda'][] = ['wa_id' => $WA, 'acao' => 'nao_atender', 'origem' => 'agenda'];
+ok(wa_processar(ev('mensagem', '', ['tipo_msg' => 'unsupported'])) === 'agenda', 'unsupported da agenda fica com a equipe');
 // audio e imagem de numero novo seguem com o robo (lead pode mandar audio)
 zera();
 ok(wa_processar(ev('mensagem', '', ['tipo_msg' => 'audio'])) === 'fluxo', 'audio de numero novo segue no fluxo');
@@ -724,14 +733,27 @@ wa_processar(ev('mensagem', 'quanto custa?'));
 ok($DB['po_wa_conversas'][0]['card_atual'] === 'outra', '20c: texto que nao casa roteiro nenhum cai no fallback');
 ok(empty($DB['po_wa_conversas'][0]['roteiro_slug']), '20c: e nenhum roteiro fica escolhido');
 
-// 20d. card botoes: digitar o id da opcao NAO escolhe (esta e a trava do produto)
+// 20d. card botoes: texto digitado que nao e sim/nao NAO escolhe (cai no fallback)
 zera();
 wa_processar(ev('mensagem', 'oi'));
 wa_processar(clica('rot')); wa_processar(clica('turquia', 'list_reply'));
 ok($DB['po_wa_conversas'][0]['card_atual'] === 'data', '20d: a conversa espera no card de botoes da data');
-wa_processar(ev('mensagem', 'sim'));
-ok($DB['po_wa_conversas'][0]['card_atual'] === 'outra', '20d: no card de botoes, digitar "sim" NAO vale como o botao Sim (cai no fallback)');
-ok(($DB['po_leads'][0]['qualif_data'] ?? null) !== true, '20d: e o lead nao e qualificado por texto digitado');
+wa_processar(ev('mensagem', 'quanto custa?'));
+ok($DB['po_wa_conversas'][0]['card_atual'] === 'outra', '20d: no card de botoes, texto qualquer cai no fallback');
+ok(($DB['po_leads'][0]['qualif_data'] ?? null) !== true, '20d: e o lead nao e qualificado');
+
+// 20e. SIM/NAO DIGITADO no card sim/nao vale como o botao (30/11/2026, pedido
+// do Fabiano; antes a trava era o contrario). Caso real de 27/11.
+zera();
+wa_processar(ev('mensagem', 'oi'));
+wa_processar(clica('rot')); wa_processar(clica('turquia', 'list_reply'));
+wa_processar(ev('mensagem', "Nao. Seria para out ou nov2027.\nObrigada pela rapidez no envio"));
+ok(($DB['po_leads'][0]['qualif_data'] ?? null) === false, '20e: "Nao. Seria para out..." responde a data como nao');
+zera();
+wa_processar(ev('mensagem', 'oi'));
+wa_processar(clica('rot')); wa_processar(clica('turquia', 'list_reply'));
+wa_processar(ev('mensagem', 'sim, posso'));
+ok(($DB['po_leads'][0]['qualif_data'] ?? null) === true, '20e: "sim, posso" digitado qualifica a data');
 
 // 20e. card lista: digitar o slug NAO escolhe; o clique na linha escolhe (coberto no cenario 2)
 zera();

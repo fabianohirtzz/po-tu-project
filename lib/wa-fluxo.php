@@ -657,6 +657,20 @@ function wa_fluxo_proximo($grafo, $card_id, $resposta, $ctx, $texto_cru = '') {
         return ['card' => $at['card'], 'ctx' => $novo, 'motivo' => 'atalho', 'atalho_tipo' => $at['tipo']];
     }
 
+    /* SIM/NAO DIGITADO (30/11/2026). Depois do atalho (que e configuracao
+       explicita da cliente) e antes do fallback. So em card de botoes, e so
+       com a resposta VAZIA, que e como o texto digitado chega: num clique o
+       texto cru e o id do botao, e o id de um botao de mensagem antiga
+       ("d_nao") seria lido como "nao". */
+    if ($tipo === 'botoes' && $resposta === '') {
+        $id = wa_fluxo_opcao_sim_nao($card, $texto_cru);
+        foreach ($card['opcoes'] ?? [] as $o) {
+            if ($id !== null && (string) ($o['id'] ?? '') === $id && $existe($o['destino'] ?? null)) {
+                return ['card' => $o['destino'], 'ctx' => $certo, 'motivo' => 'opcao'];
+            }
+        }
+    }
+
     $tentativas = (int) ($ctx['tentativas'] ?? 0);
     if ($existe($card['fallback'] ?? null) && $tentativas < WA_FLUXO_MAX_TENTATIVAS) {
         $ctx['tentativas'] = $tentativas + 1;
@@ -670,6 +684,57 @@ function wa_fluxo_proximo($grafo, $card_id, $resposta, $ctx, $texto_cru = '') {
         return ['card' => $humano, 'ctx' => $ctx, 'motivo' => 'socorro'];
     }
     return ['card' => null, 'ctx' => $ctx, 'motivo' => 'invalido'];
+}
+
+/* ---------- sim/nao digitado num card de botoes (30/11/2026) ----------
+   Caso real de 27/11: "Esse periodo e adequado?" com "Sim, posso viajar" e
+   "Nao posso viajar", e a cliente ESCREVEU "Nao. Seria para out ou nov2027".
+   O card so reconhecia o toque, e o robo repetiu a pergunta. Atalho nao
+   resolve: palavra de atalho tem 4 letras ou mais, e "nao" tem 3.
+
+   Vale so para card de exatamente DUAS opcoes, uma que se le como sim e outra
+   como nao (pelo rotulo). Card de tres opcoes, ou de dois "sim", nao ganha
+   leitura nenhuma. Duvida ("nao sei", "acho que sim", "sim, mas so em
+   outubro") nao decide: segue para o fallback, como antes. A primeira oracao
+   que decide manda: "Nao. Seria para outubro" e nao; "Posso sim, nao tem
+   problema" e sim. Pura. Devolve o id da opcao, ou null. */
+function wa_fluxo_polaridade_oracao($o) {
+    if (preg_match('/\b(nao|nunca|infelizmente|impossivel|nem)\b/', $o)) return false;
+    if (preg_match('/\b(sim|claro|tenho|posso|consigo|pode ser|isso|certo|perfeito|ok|quero|aceito|com certeza|beleza)\b/', $o)) return true;
+    return null;
+}
+
+function wa_fluxo_polaridade($texto) {
+    $n = ' ' . trim(wa_normaliza($texto)) . ' ';
+    if (trim($n) === '') return null;
+    if (preg_match('/\b(acho que|nao sei|talvez|preciso ver|vou ver|depende|pode ser que|tenho que ver|vou pensar|certeza|vou verificar|vou confirmar)\b/', $n)
+        && !preg_match('/\bcom certeza\b/', $n)) {
+        return null;
+    }
+    // "sim, mas so em outubro": confirmacao com ressalva de data, que o robo
+    // nao tem como conferir. Mesma regra do motor antigo (wa_tem_duvida).
+    if (preg_match('/\bmas\b/', $n)
+        && preg_match('/\b(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/', $n)) {
+        return null;
+    }
+    // A quebra na pontuacao vem ANTES de normalizar: a normalizacao troca a
+    // pontuacao por espaco e "Nao. Seria..." viraria uma oracao so.
+    foreach (preg_split('/[.,;:!?\r\n]+/u', (string) $texto) as $parte) {
+        $p = wa_fluxo_polaridade_oracao(' ' . trim(wa_normaliza($parte)) . ' ');
+        if ($p !== null) return $p;
+    }
+    return null;
+}
+
+function wa_fluxo_opcao_sim_nao($card, $texto) {
+    $opcoes = array_values((array) ($card['opcoes'] ?? []));
+    if (count($opcoes) !== 2) return null;
+    $pol = [];
+    foreach ($opcoes as $o) $pol[] = wa_fluxo_polaridade((string) ($o['rotulo'] ?? ''));
+    if (!in_array(true, $pol, true) || !in_array(false, $pol, true)) return null;
+    $p = wa_fluxo_polaridade((string) $texto);
+    if ($p === null) return null;
+    return (string) ($opcoes[array_search($p, $pol, true)]['id'] ?? '') ?: null;
 }
 
 /* Destino do "sem resposta" do card, ou null. */

@@ -445,6 +445,7 @@ const WA_LEAD_PALAVRAS = ['viag', 'viaj', 'roteir', 'excurs', 'pacote', 'cruzeir
 function wa_parece_lead($ev, $destinos, $roteiros, $ia = null) {
     if (!empty($ev['ad_id']) || !empty($ev['ctwa_clid'])) return true;                       // anuncio
     if (in_array($ev['tipo_msg'] ?? '', ['button', 'button_reply', 'list_reply'], true)) return true; // resposta a modelo/botao
+    if (($ev['tipo_msg'] ?? '') === 'unsupported') return true; // resposta a saudacao do anuncio com formulario (30/11)
     $cru = (string) ($ev['texto'] ?? '');
     if (preg_match('/\(ref\s*[a-z]-/i', $cru)) return true;                                   // botao do site
     $t = ' ' . trim(wa_normaliza($cru)) . ' ';
@@ -654,8 +655,15 @@ function wa_processar_evento($ev) {
     /* Excecao (27/11/2026): veio de ANUNCIO. A mensagem do anuncio do Vietna
        chegou como `unsupported` e o lead ficou sem resposta nenhuma. Quem clica
        no anuncio quer saber da viagem, leia o robo a mensagem ou nao. */
+    /* E desde 30/11/2026 o `unsupported` entra MESMO SEM anuncio: o anuncio
+       com formulario manda a saudacao "Preencha o formulario abaixo para se
+       cadastrar" (que nao chega ao webhook), e a resposta do lead chega como
+       `unsupported` e SEM o referral. Medido: 0 de 17 `unsupported` tinham o
+       anuncio, e os 7 primeiros contatos `unsupported` de 27/11 eram todos
+       leads de anuncio que ficaram sem resposta. Agenda e base ja barraram
+       conhecido antes daqui. A reacao continua com a equipe. */
     $de_anuncio = !empty($ev['ad_id']) || !empty($ev['ctwa_clid']);
-    if (!$conv && !$de_anuncio && in_array($ev['tipo_msg'] ?? '', ['unsupported', 'reaction'], true)) {
+    if (!$conv && !$de_anuncio && ($ev['tipo_msg'] ?? '') === 'reaction') {
         wa_conversa_set($wa_id, ['estado' => 'humano', 'silenciado_at' => gmdate('c')]);
         return 'nao_lido';
     }

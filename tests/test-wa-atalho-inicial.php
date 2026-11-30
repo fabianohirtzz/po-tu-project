@@ -287,9 +287,13 @@ wa_motor_set_anuncios(['ad-1' => 'chile-e-deserto-do-atacama']);
 $acao = wa_processar(ev('mensagem', '', ['tipo_msg' => 'unsupported', 'ad_id' => 'ad-1']));
 ok($acao !== 'nao_lido', 'unsupported de anuncio nao fica parado (deu: ' . $acao . ')');
 ok(($DB['po_wa_conversas'][0]['card_atual'] ?? null) === 'data', 'e recebe o roteiro do anuncio');
-// sem anuncio, segue com a equipe
+/* SEM anuncio tambem entra (30/11/2026). O anuncio com formulario manda a
+   saudacao "Preencha o formulario abaixo" (que nao chega ao webhook), e a
+   resposta do lead chega `unsupported` e SEM referral: 0 de 17 tinham. */
 ti_prep(ti_grafo());
 wa_motor_set_deps(['parece_lead' => 'wa_parece_lead']);
-ok(wa_processar(ev('mensagem', '', ['tipo_msg' => 'unsupported'])) === 'nao_lido', 'unsupported sem anuncio segue com a equipe');
+ok(wa_processar(ev('mensagem', '', ['tipo_msg' => 'unsupported'])) === 'fluxo', 'unsupported sem anuncio entra no fluxo');
+ok(wa_parece_lead(['tipo_msg' => 'unsupported', 'texto' => ''], [], []) === true, 'wa_parece_lead: unsupported e lead');
+ok(wa_parece_lead(['tipo_msg' => 'reaction', 'texto' => ''], [], []) === false, 'wa_parece_lead: reacao nao e');
 
 echo "OK test-wa-atalho-inicial\n";
