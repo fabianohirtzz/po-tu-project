@@ -199,14 +199,13 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 
 ## Estado atual
 
-> ### ⏸ ROBÔ DESLIGADO EM 27/11/2026 (pedido do Fabiano; ajustar e religar na segunda, 30/11)
+> ### ▶ ROBÔ RELIGADO EM 03/12/2026 (pedido do Fabiano)
 >
-> `DELETE /subscribed_apps` feito, `GET` conferido: `data: []`. Fluxos seguem `ativo = true` e o
-> cron segue instalado; nada chega no `whatsapp.php`, então o robô não responde ninguém. Religar =
-> `POST` no mesmo endereço (`cfg/inscreve.php` no scratchpad faz GET/POST/DELETE sem imprimir o token).
-> O texto abaixo descreve o robô quando ligado.
+> Ficou desligado de 27/11 a 03/12. Religado com `POST /subscribed_apps`; `GET` conferido mostra
+> o app `4057725214358864` inscrito. Fluxos `ativo = true` na versão 4, cron instalado.
+> (`cfg/inscreve.php` no scratchpad faz GET/POST/DELETE sem imprimir o token.)
 >
-> **Ajustes de 30/11 (no ar, robô ainda desligado):** (1) primeira mensagem `unsupported` de número
+> **Ajustes de 30/11 (no ar desde 30/11, valendo desde o religamento):** (1) primeira mensagem `unsupported` de número
 > desconhecido ENTRA no robô: é a resposta do lead à saudação "Preencha o formulário abaixo" do anúncio
 > com formulário, que não chega ao webhook, e a resposta chega sem `referral` (0 de 17 tinham; os 7
 > primeiros contatos `unsupported` de 27/11 eram leads sem resposta). Reação segue com a equipe.
