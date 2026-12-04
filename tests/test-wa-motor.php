@@ -763,4 +763,40 @@ wa_processar(ev('mensagem', 'turquia'));
 ok(empty($DB['po_wa_conversas'][0]['roteiro_slug']), '20e: no card lista, digitar o slug NAO escolhe o roteiro');
 ok($DB['po_wa_conversas'][0]['card_atual'] === 'outra', '20e: e cai no fallback');
 
+// --- 21. AGRADECIMENTO DEPOIS DO FIM (04/12/2026). Caso real: a lead entrou na
+// lista de espera, o robo se despediu ("Combinado. Deixamos o seu contato..."),
+// ela respondeu "Obrigada!" e recebeu as boas-vindas outra vez.
+foreach (['obrigada', 'Obrigada!', 'obg', 'Muito obrigado, boa noite', 'valeu 🙏', 'Ok, obrigada!!',
+          'Obrigada pela atenção', 'Agradeço!', '👍', '🙏🙏', 'Tá bom, aguardo', 'Combinado, tchau',
+          'Deus abençoe', 'beijos'] as $t) {
+    ok(wa_so_agradece($t), "21: agradecimento: '$t'");
+}
+foreach (['quero saber do Chile', 'obrigada, e o roteiro da Turquia?', 'oi', 'quanto custa?', '',
+          'Obrigada! Vocês tem viagem para o Peru?', 'sim', 'Bom dia, ainda tem vaga?'] as $t) {
+    ok(!wa_so_agradece($t), "21: nao e so agradecimento: '$t'");
+}
+zera();
+wa_processar(ev('mensagem', 'quero saber da turquia'));
+wa_processar(clica('rot')); wa_processar(clica('turquia', 'list_reply'));
+wa_processar(clica('nao'));
+ok($DB['po_wa_conversas'][0]['estado'] === 'encerrado', '21: preparo: conversa encerrada');
+$ENVIADAS = [];
+$acao = wa_processar(ev('mensagem', 'Obrigada!'));
+ok($acao === 'agradeceu', "21: obrigada depois do fim nao reabre o robo (deu: $acao)");
+ok($ENVIADAS === [], '21: e nada e enviado');
+ok($DB['po_wa_conversas'][0]['estado'] === 'encerrado', '21: e a conversa segue encerrada');
+$acao = wa_processar(ev('mensagem', '', ['tipo_msg' => 'reaction']));
+ok($acao === 'agradeceu' && $ENVIADAS === [], "21: reacao depois do fim tambem nao reabre (deu: $acao)");
+$acao = wa_processar(ev('mensagem', '', ['tipo_msg' => 'sticker']));
+ok($acao === 'agradeceu' && $ENVIADAS === [], "21: figurinha depois do fim tambem nao reabre (deu: $acao)");
+// quem volta com um pedido de verdade e atendido de novo, como sempre foi
+$acao = wa_processar(ev('mensagem', 'quero saber da viagem para o Chile'));
+ok($acao === 'fluxo' && $ENVIADAS, "21: pedido novo depois do fim reabre o fluxo (deu: $acao)");
+// e o agradecimento NO MEIO da conversa segue o caminho do card (nao e engolido)
+zera();
+wa_processar(ev('mensagem', 'quero saber da turquia'));
+$ENVIADAS = [];
+wa_processar(ev('mensagem', 'obrigada'));
+ok($ENVIADAS, '21: obrigada no meio da conversa ainda e respondido pelo card atual');
+
 echo "test-wa-motor OK\n";

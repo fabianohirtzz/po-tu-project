@@ -420,6 +420,46 @@ function wa_processar($ev) {
     }
 }
 
+/* SO AGRADECE / SE DESPEDE? (04/12/2026). Caso real: a lead entrou na lista de
+   espera, o robo se despediu, ela respondeu "Obrigada!" e recebeu as
+   boas-vindas de novo, porque conversa encerrada volta pela porta. Mensagem
+   feita SO de cortesia (obrigada, ok, valeu, tchau, emoji) depois do fim nao
+   e pedido: o robo fica quieto. Basta UMA palavra fora da lista ("obrigada, e
+   o Chile?") para nao ser so cortesia, e a conversa recomeca como sempre.
+   Precisa de ao menos uma palavra de fechamento (ou so emoji): "boa noite"
+   sozinho pode ser alguem voltando, e recomeca. Pura. */
+const WA_CORTESIA_FECHA = ['obrigad', 'obg', 'brigad', 'agradec', 'grata', 'grato', 'gratidao', 'valeu', 'vlw', 'ok', 'okay',
+    'okey', 'blz', 'beleza', 'certo', 'certinho', 'combinado', 'perfeito', 'otimo', 'otima', 'show', 'top',
+    'tchau', 'abraco', 'abracos', 'abs', 'bj', 'bjs', 'beijo', 'beijos', 'aguardo', 'aguardando', 'amem',
+    'abencoe', 'legal', 'entendi', 'entendido', 'joia', 'massa', 'maravilha'];
+const WA_CORTESIA_RESTO = ['muito', 'mto', 'mt', 'muitissimo', 'de', 'nada', 'pela', 'pelo', 'por', 'a',
+    'o', 'e', 'atencao', 'retorno', 'rapidez', 'gentileza', 'informacao', 'informacoes', 'info', 'boa',
+    'bom', 'noite', 'tarde', 'dia', 'semana', 'ta', 'to', 'esta', 'tudo', 'bem', 'entao', 'deus',
+    'voce', 'voces', 'sua', 'seu', 'ate', 'mais', 'logo', 'breve', 'fico', 'no', 'na', 'aguardo', 'sim',
+    'otimo', 'ai', 'tb', 'tambem', 'querida', 'querido', 'lindo', 'linda'];
+function wa_so_agradece($texto) {
+    $t = trim((string) $texto);
+    if ($t === '') return false;
+    $t = mb_strtolower($t, 'UTF-8');
+    $t = strtr($t, ['á'=>'a','à'=>'a','â'=>'a','ã'=>'a','é'=>'e','ê'=>'e','í'=>'i','ó'=>'o','ô'=>'o',
+                    'õ'=>'o','ú'=>'u','ü'=>'u','ç'=>'c']);
+    // tudo que nao e letra vira espaco (pontuacao, emoji, numero)
+    $palavras = preg_split('/[^a-z]+/', $t, -1, PREG_SPLIT_NO_EMPTY);
+    if (!$palavras) return true;                 // so emoji/pontuacao: 👍 🙏
+    if (count($palavras) > 12) return false;
+    $fecha = false;
+    foreach ($palavras as $p) {
+        $e_fecha = false;
+        foreach (WA_CORTESIA_FECHA as $f) {
+            // radicais curtos (obrigad, agradec, grat, brigad) casam pelo inicio
+            if ($p === $f || (strlen($f) >= 4 && strpos($p, $f) === 0)) { $e_fecha = true; break; }
+        }
+        if ($e_fecha) { $fecha = true; continue; }
+        if (!in_array($p, WA_CORTESIA_RESTO, true)) return false;
+    }
+    return $fecha;
+}
+
 /* "Lais", "Laís", "Laiiiss", "LAIS" como palavra inteira ("Laisa" nao conta). */
 function wa_chamou_lais($texto) {
     return (bool) preg_match('/(?<![\p{L}\p{N}])la+[iíì]+s+(?![\p{L}\p{N}])/iu', (string) $texto);
@@ -569,6 +609,15 @@ function wa_processar_evento($ev) {
 
     // Conversa entregue a humana nunca volta para o robo.
     if (($conv['estado'] ?? '') === 'humano') return 'silenciado';
+
+    /* Conversa que o robo ENCERROU (despedida, lista de espera, perdido):
+       "Obrigada!", reacao ou figurinha e cortesia, nao pedido. Sem isto a
+       mensagem voltava pela porta e a pessoa recebia as boas-vindas de novo
+       (04/12/2026). Pedido de verdade ("e o Chile?") recomeca como sempre. */
+    if (($conv['estado'] ?? '') === 'encerrado'
+        && (in_array($ev['tipo_msg'] ?? '', ['reaction', 'sticker'], true) || wa_so_agradece($texto))) {
+        return 'agradeceu';
+    }
 
     /* Mensagem enviada ANTES de a pergunta atual sair (rajada: "Ola", "Teste",
        "07" em seis segundos). Ela nao responde a pergunta, que a pessoa nem
