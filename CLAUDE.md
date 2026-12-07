@@ -199,7 +199,7 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 
 ## Estado atual
 
-> ### ▲ AJUSTES DA REUNIÃO DE 07/12/2026 (ata + PDF da Laís): CÓDIGO NO AR, FLUXO AINDA NÃO PUBLICADO
+> ### ▲ AJUSTES DA REUNIÃO DE 07/12/2026 (ata + PDF da Laís): CÓDIGO NO AR E FLUXO PUBLICADO (triagem versão 5), ROBÔ AINDA DESLIGADO
 >
 > - **Motor:** card com pausa (`config.atraso_min`, 1 a 240): a cadeia para ANTES dele, a conversa fica
 >   `estado = agendado` (`po_wa_conversas.agendado_at`, migration `2026-12-07-conversa-agendada.sql`,
@@ -212,13 +212,12 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 > - **Lembretes:** UMA mensagem no último horário permitido antes de a janela de 24h vencer (contada da
 >   última fala do cliente, margem 40 min); depois encerra calado (margem 20 min). Card com lembrete
 >   manda o lembrete; sem lembrete roda o `sem_resposta`. **Cron a cada 10 min** (`*/10`, trocado em 07/12).
-> - **Rascunho da triagem alterado (não publicado):** atalho de roteiro e lista passam pelo card novo
->   "Apresentação do roteiro" (026) antes do PDF; qualificação (007) 1h depois do PDF, 3 botões
->   "Posso nessa data" / "Estou avaliando" / "Prefiro outras datas", atalhos "não li" (028) e
->   "avaliando" (027); outras datas → marca perdido por data → link do site (029, sem lista de espera,
->   decisão A); sem resposta → "Último lembrete" (030). **Para publicar falta apagar os cards órfãos
->   014 e 020** (o portão do MCP recusa `delete`): `delete from po_wa_cards where id in
->   ('c1000000-0000-4000-8000-000000000014','c1000000-0000-4000-8000-000000000020');` no SQL Editor.
+> - **Triagem publicada na versão 5 (07/12, 23 cards):** atalho de roteiro e lista passam pelo card
+>   "Apresentação do roteiro" (026) antes do PDF; qualificação (007) 1h depois do PDF ("Datas da viagem:
+>   {data}", porque o `periodo` já começa com "De"), 3 botões "Posso nessa data" / "Estou avaliando" /
+>   "Prefiro outras datas", atalhos "não li" (028) e "avaliando" (027); outras datas → marca perdido por
+>   data → link do site (029, sem lista de espera, decisão A); sem resposta → "Último lembrete" (030).
+>   Cards 014/020 apagados pelo Fabiano no SQL Editor. Caminhos conferidos no simulador com o banco real.
 > - **Site:** botão "Reserve pelo WhatsApp" do roteiro manda "Olá, gostaria de mais informações sobre o
 >   roteiro X" (o `origem.js` do Carlos mantém o texto e acrescenta o `(ref ...)`; o robô reconhece os 7
 >   roteiros à venda pela frase). Home no celular: menu colado no topo, sem subtítulo, sem WhatsApp
