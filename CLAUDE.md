@@ -199,6 +199,12 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 
 ## Estado atual
 
+> ### ■ ROBÔ DESLIGADO EM 07/12/2026 (pedido do Fabiano, para ajustes)
+>
+> `DELETE /subscribed_apps` na WABA `374665579072339`; `GET` conferido devolve `data: []`. Fluxos seguem
+> `ativo = true` e o cron segue instalado (sem webhook não há o que responder). Religar = `POST` no mesmo
+> endereço (`cfg/inscreve.php` no scratchpad). As mensagens seguem chegando no celular da Laís.
+>
 > ### ▶ ROBÔ RELIGADO EM 03/12/2026 (pedido do Fabiano)
 >
 > Ficou desligado de 27/11 a 03/12. Religado com `POST /subscribed_apps`; `GET` conferido mostra
