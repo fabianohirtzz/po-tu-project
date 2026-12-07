@@ -300,6 +300,7 @@ function wa_msgs_do_cliente_depois($wa_id, $desde) {
     $linhas = wa_call('select', 'po_wa_mensagens',
         'wa_id=eq.' . rawurlencode($wa_id) . '&direcao=eq.in&order=ts.desc&limit=20');
     $n = 0;
+    if (!is_array($linhas)) return 0;
     foreach ($linhas as $l) {
         if (($l['direcao'] ?? '') !== 'in') continue;
         $ts = strtotime((string) ($l['ts'] ?? ''));
@@ -625,9 +626,24 @@ function wa_processar_evento($ev) {
        a do WhatsApp (quando a pessoa enviou), e aguardando_desde e gravado
        logo depois de a pergunta sair. Vem antes do reinicio do lembrete, que
        reescreve aguardando_desde. */
-    if (($conv['estado'] ?? '') === 'aguardando' && !empty($conv['aguardando_desde']) && !empty($ev['ts'])) {
+    if (in_array($conv['estado'] ?? '', ['aguardando', 'agendado'], true) && !empty($conv['aguardando_desde']) && !empty($ev['ts'])) {
         $desde = strtotime((string) $conv['aguardando_desde']);
         if ($desde !== false && (int) $ev['ts'] < $desde) return 'antes_da_pergunta';
+    }
+
+    /* CONVERSA AGENDADA (07/12/2026): o PDF ja saiu e a pergunta de
+       qualificacao sai sozinha daqui a pouco (card com atraso). Agradecimento,
+       reacao e figurinha nao mudam nada: a pergunta sai na hora marcada.
+       Qualquer outra coisa ("qual o valor no single?", audio, "gostei") e a
+       pessoa puxando conversa com o material na mao: vai para a equipe, que e
+       quem responde duvida. O robo perguntar "voce chegou a ver o material?"
+       depois de ela ja ter falado dele seria pior que nao perguntar. */
+    if (($conv['estado'] ?? '') === 'agendado') {
+        if (in_array($ev['tipo_msg'] ?? '', ['reaction', 'sticker'], true) || wa_so_agradece($texto)) {
+            return 'agendado_cortesia';
+        }
+        wa_entrega_humana($wa_id, 'O cliente escreveu depois de receber o roteiro, antes da pergunta automática. A conversa fica com a equipe.');
+        return 'agendado_humano';
     }
 
     // O cliente voltou a falar: o relogio do timeout recomeca do zero. E o
@@ -715,6 +731,20 @@ function wa_processar_evento($ev) {
     if (!$conv && !$de_anuncio && ($ev['tipo_msg'] ?? '') === 'reaction') {
         wa_conversa_set($wa_id, ['estado' => 'humano', 'silenciado_at' => gmdate('c')]);
         return 'nao_lido';
+    }
+
+    /* RAJADA COM MENSAGEM ILEGIVEL NA FRENTE (06/12/2026). O lead do anuncio
+       do Vietna mandou um `unsupported` e, 2 segundos depois, "Gostaria de
+       informacoes sobre o grupo para o Vietna". O robo respondeu ao
+       `unsupported` (sem texto, sem anuncio) com o menu, e o texto de verdade
+       foi descartado como `antes_da_pergunta`. Agora o primeiro contato
+       ilegivel espera uns segundos: se outra mensagem da pessoa chegou atras
+       dele, quem decide e ela, e este evento so sai do caminho. O webhook
+       grava o lote inteiro antes de processar (whatsapp.php), entao a de tras
+       ja esta contada mesmo vindo na mesma entrega. */
+    if (!$conv && ($ev['tipo_msg'] ?? '') === 'unsupported' && !empty($ev['ts'])) {
+        wa_call('pausa', 4);
+        if (wa_msgs_do_cliente_depois($wa_id, gmdate('c', (int) $ev['ts'])) > 0) return 'rajada';
     }
 
     // Numero sem ficha e sem cara de lead: fica com a Lais (wa_parece_lead).
@@ -926,6 +956,11 @@ function wa_processar_evento($ev) {
     }
     if ($at !== null) {
         $saud = trim((string) $at['saudacao']);
+        /* Lead de ANUNCIO nao recebe a saudacao do atalho (reuniao de
+           07/12/2026): a saudacao dele e a do proprio anuncio, configurada na
+           campanha, e duas boas-vindas seguidas soam como robo. Ele vai direto
+           a apresentacao do roteiro. */
+        if ($de_anuncio) $saud = '';
         if ($saud !== '') {
             $envio = wa_call('send_text', $wa_id, $saud);
             wa_registra_saida($wa_id, $envio, 'text', $saud);
@@ -981,7 +1016,10 @@ function wa_entrega_humana($wa_id, $nota) {
    Lei do envio: card_atual/estado so avancam depois de a mensagem sair.
    A unica excecao e o `terminal`: ok diz se saiu, terminal diz para onde a
    conversa vai, e a humana recebe a conversa mesmo com o aviso falhado. */
-function wa_fluxo_percorre($wa_id, $nome, $grafo, $versao_id, $card, $ctx, $estampar) {
+/* $sem_atraso: o card que o cron esta executando AGORA porque o atraso dele
+   venceu (wa_varre_agendados). So ele pula a espera; um segundo card com
+   atraso mais adiante na mesma cadeia agenda de novo. */
+function wa_fluxo_percorre($wa_id, $nome, $grafo, $versao_id, $card, $ctx, $estampar, $sem_atraso = null) {
     $fluxos = null;   // carregado so se houver salto
     $passos = 0;
     $progresso = false;   // algum card desta cadeia ja SAIU
@@ -992,6 +1030,32 @@ function wa_fluxo_percorre($wa_id, $nome, $grafo, $versao_id, $card, $ctx, $esta
             return 'teto_passos';
         }
         $passos++;
+
+        /* CARD COM ATRASO (07/12/2026): a cadeia para ANTES dele e o cron o
+           executa quando o tempo vencer, ajustado ao horario comercial
+           (wa_horario_permitido). A conversa fica 'agendado': nao e
+           'aguardando', porque ninguem foi perguntado ainda, e a varredura de
+           lembrete nao pode cobrar resposta de pergunta que nao saiu.
+           `aguardando_desde` marca o fim da cadeia: mensagem do cliente com
+           hora anterior a ela e rajada, nao resposta. */
+        $atraso = wa_fluxo_atraso($grafo['cards'][$card] ?? null);
+        if ($atraso > 0 && $card !== $sem_atraso) {
+            $quando = wa_horario_permitido(time() + $atraso * 60);
+            $agenda = [
+                'card_atual'   => $card,
+                'tentativas'   => (int) ($ctx['tentativas'] ?? 0),
+                'roteiro_slug' => $ctx['roteiro_slug'] ?? null,
+                'destino_nome' => $ctx['destino_nome'] ?? null,
+                'roteiros_enviados' => array_values((array) ($ctx['roteiros_enviados'] ?? [])),
+                'lembrete_at'  => null,
+                'estado'       => 'agendado',
+                'agendado_at'  => gmdate('c', $quando),
+                'aguardando_desde' => gmdate('c'),
+            ];
+            if ($estampar) $agenda['fluxo_versao_id'] = $versao_id;
+            wa_conversa_set($wa_id, $agenda);
+            return 'agendado';
+        }
 
         $r   = wa_fluxo_executa($grafo, $card, $wa_id, $ctx, $nome);
         $ctx = $r['ctx'];

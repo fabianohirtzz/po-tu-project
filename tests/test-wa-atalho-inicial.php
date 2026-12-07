@@ -220,7 +220,12 @@ wa_motor_set_anuncios(['ad-1' => 'chile-e-deserto-do-atacama']);
 wa_processar(ev('mensagem', 'queria saber da turquia', ['ad_id' => 'ad-1']));
 ok(($DB['po_wa_conversas'][0]['roteiro_slug'] ?? null) === 'turquia',
     'o roteiro nomeado na frase vence o slug do anuncio (veio: ' . (string) ($DB['po_wa_conversas'][0]['roteiro_slug'] ?? 'null') . ')');
-ok(strpos((string) ($ENVIADAS[1][2] ?? ''), 't.pdf') !== false, 'e o PDF que sai e o do roteiro pedido');
+$doc_sai = '';
+foreach ($ENVIADAS as $e) { if (($e[0] ?? '') === 'doc' || strpos((string) ($e[2] ?? ''), '.pdf') !== false) { $doc_sai .= ' ' . json_encode($e); } }
+ok(strpos($doc_sai, 't.pdf') !== false, 'e o PDF que sai e o do roteiro pedido');
+/* Lead de anuncio nao recebe a saudacao do atalho (07/12/2026): a dele e a
+   do proprio anuncio. A primeira mensagem do robo ja e o roteiro. */
+ok(strpos(json_encode($ENVIADAS[0] ?? []), 'Ja vou te mandar') === false && strpos(json_encode($ENVIADAS[0] ?? [], JSON_UNESCAPED_UNICODE), 'vou te mandar') === false, 'lead de anuncio nao recebe a saudacao do atalho');
 
 /* Sem o atalho casar, o slug do anuncio segue valendo: ele e a unica coisa
    que semeia roteiro numa conversa nova. */
@@ -246,8 +251,10 @@ ti_prep(ti_grafo());
 wa_motor_set_anuncios(['ad-1' => 'chile-e-deserto-do-atacama']);
 wa_processar(ev('mensagem', $PADRAO, ['ad_id' => 'ad-1']));
 ok(($DB['po_wa_conversas'][0]['card_atual'] ?? null) === 'data', 'anuncio mapeado: o lead vai direto ao roteiro (parou em: ' . (string) ($DB['po_wa_conversas'][0]['card_atual'] ?? 'null') . ')');
-ok(($ENVIADAS[0][0] ?? '') === 'text' && $ENVIADAS[0][2] === TI_SAUD, 'com a saudacao do atalho de roteiro antes');
-ok(($ENVIADAS[1][0] ?? '') === 'doc' && strpos($ENVIADAS[1][2], 'c.pdf') !== false, 'e o PDF do roteiro do anuncio');
+/* 07/12/2026: lead de anuncio NAO recebe a saudacao do atalho; a dele e a do
+   proprio anuncio. Antes era o contrario (saudacao, PDF, pergunta). */
+ok(!in_array(TI_SAUD, array_map(function ($e) { return $e[2] ?? null; }, $ENVIADAS), true), 'sem a saudacao do atalho: a do anuncio basta');
+ok(($ENVIADAS[0][0] ?? '') === 'doc' && strpos($ENVIADAS[0][2], 'c.pdf') !== false, 'e o PDF do roteiro do anuncio, como primeira mensagem');
 
 // a pessoa pedindo atendente vence o anuncio
 ti_prep(ti_grafo());
@@ -259,7 +266,7 @@ ok(($DB['po_wa_conversas'][0]['card_atual'] ?? null) === 'hum', 'pedido de atend
 ti_prep(ti_grafo());
 wa_processar(ev('mensagem', $PADRAO, ['ad_id' => 'ad-9', 'anuncio_texto' => 'Turquia com Antália Saídas em maio']));
 ok(($DB['po_wa_conversas'][0]['card_atual'] ?? null) === 'data', 'anuncio sem mapa: o texto do anuncio leva ao roteiro');
-ok(strpos((string) ($ENVIADAS[1][2] ?? ''), 't.pdf') !== false, 'o PDF e o do roteiro que o anuncio nomeia');
+ok(strpos((string) ($ENVIADAS[0][2] ?? ''), 't.pdf') !== false, 'o PDF e o do roteiro que o anuncio nomeia');
 ok(($DB['po_wa_anuncios'][0]['ad_id'] ?? '') === 'ad-9' && ($DB['po_wa_anuncios'][0]['roteiro_slug'] ?? '') === 'turquia',
     'e o mapa anuncio -> roteiro aprende, para os proximos leads do mesmo anuncio');
 

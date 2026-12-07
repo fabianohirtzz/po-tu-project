@@ -390,6 +390,14 @@ function wa_sim_passo($grafos, $fluxo_id, $card_id, $resposta, $ctx, $clicou = f
         }
         $passos++;
 
+        // Card com pausa: no ar a conversa para aqui e o cron o envia depois.
+        // O simulador segue na hora, para mostrar o caminho, e avisa.
+        $atraso = wa_fluxo_atraso($grafo['cards'][$card] ?? []);
+        if ($atraso > 0) {
+            $avisos[] = 'No ar, a mensagem a seguir sai ' . ($atraso % 60 === 0 ? ($atraso / 60) . ' h' : $atraso . ' min')
+                . ' depois (e só entre 9h e 20h). Se o cliente escrever antes disso, a conversa vai para você.';
+        }
+
         $r   = wa_fluxo_executa($grafo, $card, WA_SIM_FONE, $ctx, '');
         $ctx = $r['ctx'];
 

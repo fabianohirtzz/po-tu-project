@@ -7,11 +7,13 @@ ok(WA_CARD_TIPOS === ['texto','botoes','lista','roteiros','pdf','marca','ir_para
 ok(WA_CARD_ESPERA === ['botoes','lista','roteiros'], 'WA_CARD_ESPERA');
 ok(WA_CARD_TERMINAL === ['humano','fim'], 'WA_CARD_TERMINAL');
 ok(WA_SEM_RESPOSTA_TIPOS === ['texto','marca','humano','fim'], 'sem_resposta so aceita card que nao espera');
-ok(WA_FLUXO_VARS === ['roteiro','data','datas','destino'], 'WA_FLUXO_VARS');
+ok(WA_FLUXO_VARS === ['roteiro','data','datas','destino','apresentacao'], 'WA_FLUXO_VARS');
 /* As TRES primeiras dependem de haver roteiro no contexto. Sem isto o
    validador deixa publicar um card que usa {datas} antes de o cliente
    escolher a viagem, e a variavel chega vazia a ele. */
-ok(WA_FLUXO_VARS_ROTEIRO === ['roteiro','data','datas'], 'WA_FLUXO_VARS_ROTEIRO');
+ok(WA_FLUXO_VARS_ROTEIRO === ['roteiro','data','datas','apresentacao'], 'WA_FLUXO_VARS_ROTEIRO');
+/* {apresentacao} (07/12/2026) e a descricao curta do roteiro, teto 400. */
+ok(WA_FLUXO_VAR_MAX['apresentacao'] === 400, 'o teto de {apresentacao} e 400');
 /* {destino} depende de OUTRA coisa: de a conversa ter passado por um atalho
    do tipo `destino`. Por isso ela tem lista propria - nao e uma variavel do
    roteiro, e tratar as duas pela mesma lista bloquearia {destino} em todo
@@ -39,7 +41,7 @@ $v = wa_fluxo_vars_do_roteiro($r_periodo, 'Marta');
 ok($v['data'] === '27/10/27 a 12/11/27', 'data_label vazio cai em periodo (?: e nao ??)');
 ok($v['roteiro'] === 'Turquia com Antalia', 'roteiro vem do titulo');
 ok(!array_key_exists('nome', $v), 'wa_fluxo_vars_do_roteiro nao devolve nome, mesmo recebendo um');
-ok(array_keys($v) === ['roteiro','data','datas','destino'], 'as quatro, na ordem de WA_FLUXO_VARS');
+ok(array_keys($v) === ['roteiro','data','datas','destino','apresentacao'], 'as cinco, na ordem de WA_FLUXO_VARS');
 ok($v['destino'] === '', 'sem atalho de destino no contexto, {destino} sai vazia');
 
 $r_label = ['titulo' => 'Chile', 'data_label' => '10/03/27 a 20/03/27', 'periodo' => 'ignorar'];
@@ -97,7 +99,8 @@ ok(wa_acha_roteiro('b', [['slug' => 'a'], ['slug' => 'b']]) === ['slug' => 'b'],
 $mao = ['roteiro' => str_repeat('palavra ', 40),
         'data' => '27/10/2027 a 12/11/2027 e depois mais um bocado de texto',
         'datas' => str_repeat('Datas de Dezembro: 02/12/27, 10/12/27 ', 20),
-        'destino' => str_repeat('Emirados Arabes Unidos ', 5)];
+        'destino' => str_repeat('Emirados Arabes Unidos ', 5),
+        'apresentacao' => str_repeat('Uma viagem com cultura e historia. ', 20)];
 foreach (WA_FLUXO_VARS as $k) {
     $saida = wa_fluxo_texto('{' . $k . '}', $mao);
     ok(mb_strlen($saida, 'UTF-8') <= WA_FLUXO_VAR_MAX[$k], "$k a mao nao passa do maximo");

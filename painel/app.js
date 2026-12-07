@@ -655,7 +655,7 @@ function roteiroForm(r){
   <div class="field"><label>Título</label><input id="r-titulo" value="${esc(r.titulo||'')}"></div>
   <div class="field"><label>Slug (URL), vira o endereço da página, ex: /roteiros/chile-atacama</label><input id="r-slug" value="${esc(r.slug||'')}" placeholder="gerado do título se vazio"><small class="hint">Use o destino, sem data nem tema da edição. Repetir o slug de uma edição anterior é o certo: a página herda o histórico no Google.</small></div>
   <div class="field"><label>Subtítulo</label><input id="r-subtitulo" value="${esc(r.subtitulo||'')}"></div>
-  <div class="field"><label>Descrição curta</label><textarea id="r-desc">${esc(r.descricao_curta||'')}</textarea></div>
+  <div class="field"><label>Descrição curta</label><textarea id="r-desc">${esc(r.descricao_curta||'')}</textarea><small class="hint" id="r-desc-cont"${String(r.descricao_curta||'').trim().length>PO_DESC_MAX?' style="color:#c0392b"':''}>${poDescConta(r.descricao_curta)}</small></div>
   <div class="field-3">
     <div class="field"><label>Dias</label><input id="r-dias" type="number" value="${r.dias||''}"></div>
     <div class="field"><label>Noites</label><input id="r-noites" type="number" value="${r.noites||''}"></div>
@@ -1004,6 +1004,24 @@ function estadoForm(){
    pode ser escrito. Campo com texto é da cliente e não entra. Dia a dia,
    valores e galeria são um bloco cada: só entram se o bloco estiver vazio.
    null nos blocos = não mexer. */
+/* Descricao curta: na home do celular ela tem de caber em 3 ou 4 linhas
+   (reuniao de 07/12/2026). A 360px cabem ~42 caracteres por linha. O contador
+   so avisa, nao trava o salvar: o texto e da cliente. */
+const PO_DESC_MAX=160;
+function poDescConta(t){
+  const n=String(t||'').trim().length;
+  return n+' de '+PO_DESC_MAX+' caracteres. '+(n>PO_DESC_MAX
+    ?'Passou do que cabe no celular (3 a 4 linhas): encurte para a home não cortar o texto.'
+    :'Até '+PO_DESC_MAX+' cabe em 3 a 4 linhas na home, no celular.');
+}
+function poDescAtualiza(){
+  const t=document.getElementById('r-desc'),c=document.getElementById('r-desc-cont');
+  if(!t||!c)return;
+  c.textContent=poDescConta(t.value);
+  c.style.color=t.value.trim().length>PO_DESC_MAX?'#c0392b':'';
+}
+document.addEventListener('input',e=>{if(e.target&&e.target.id==='r-desc')poDescAtualiza();});
+
 function rotPreenche(atual,p){
   const campos={},vazio=id=>!String(atual[id]||'').trim();
   const put=(id,v)=>{if(vazio(id)&&v!=null&&String(v).trim()!=='')campos[id]=String(v);};
@@ -1025,6 +1043,7 @@ function rotPreenche(atual,p){
 function prefill(p){
   const r=rotPreenche(estadoForm(),p);
   Object.keys(r.campos).forEach(id=>{$('#'+id).value=r.campos[id];});
+  poDescAtualiza();
   if(r.dias)$('#r-dias-rep').innerHTML=r.dias.map(repItemDia).join('');
   if(r.valores)$('#r-val-rep').innerHTML=r.valores.map(repItemVal).join('');
   if(r.galeria)$('#r-gal-wrap').innerHTML=r.galeria.map(u=>`<div class="gal-thumb" style="background-image:url('${esc(u)}')" data-url="${esc(u)}"><button type="button">✕</button></div>`).join('');

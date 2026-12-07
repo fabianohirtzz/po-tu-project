@@ -363,3 +363,17 @@ button{font-family:inherit;cursor:pointer}
 .about__revs .rev__a span{font-size:.72rem;color:#6C6E75;text-transform:uppercase;letter-spacing:.06em}
 .rev__top{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .rev__g{width:20px;height:20px;flex:0 0 auto}
+
+/* ===================== AJUSTES DA REUNIAO DE 07/12/2026 (celular) =====================
+   Menu colado no topo e na largura toda; sem subtitulo no painel; sem WhatsApp
+   flutuante (o menu tem o botao); folga embaixo para o "Sobre" nunca encostar no
+   "Ver roteiro"; a data do card numa linha so. Fica no FIM do arquivo de proposito:
+   mesma especificidade das regras acima, vence a ultima declarada. */
+@media(max-width:640px){
+  .hd{top:0;width:100%;border-radius:0;border-width:0 0 1px;padding:10px 14px 10px 16px;
+    box-shadow:0 6px 24px rgba(0,0,0,.28)}
+  .home{padding-top:72px;padding-bottom:48px}
+  .panel__sub{display:none}
+  .wa-float{display:none}
+  .slide__label .d-date{white-space:nowrap;font-size:clamp(.74rem,3.3vw,.92rem)}
+}

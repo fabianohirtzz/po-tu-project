@@ -6,12 +6,21 @@ function ok($cond, $msg) { if (!$cond) { fwrite(STDERR, "ASSERT: $msg\n"); exit(
 // O codigo loga as recusas de proposito (error_log); aqui isso vai para um arquivo, nao para a saida do teste.
 ini_set('error_log', sys_get_temp_dir() . '/po-test-wa-timeout.log');
 
-$agora = strtotime('2026-09-11 12:00:00 UTC');
-function h($agora, $horas) { return gmdate('c', (int) ($agora - $horas * 3600)); }
+/* CADENCIA NOVA (07/12/2026): UMA mensagem, no ultimo horario permitido
+   (9h-19h50 em Sao Paulo) antes de a janela de 24h vencer, contada da ultima
+   fala do cliente. Os horarios abaixo sao UTC; Sao Paulo e UTC-3.
 
-ok(WA_HORAS_LEMBRETE === 20, 'o lembrete sai em 20h, com 4h de folga antes da borda da janela de 24h');
+   Cenario A: a pessoa falou as 10h (SP) do dia 10. A janela fecha as 10h do
+   dia 11; o ultimo lembrete sai as 9h20 do dia 11 (40 min de margem) e a
+   conversa e encerrada, calada, a partir das 9h40 (20 min de margem). */
+$DESDE_A  = strtotime('2026-09-10 13:00:00 UTC');   // 10h00 SP
+$ANTES_A  = strtotime('2026-09-11 12:10:00 UTC');   // 09h10 SP
+$HORA_A   = strtotime('2026-09-11 12:20:00 UTC');   // 09h20 SP
+$FIM_A    = strtotime('2026-09-11 12:45:00 UTC');   // 09h45 SP
+$agora    = $HORA_A;
+
 ok(WA_HORAS_JANELA === 24, 'a janela de atendimento e de 24h');
-ok(WA_HORAS_ENCERRA === 24, 'o encerramento vem 24h depois do lembrete');
+ok(WA_MIN_MARGEM_LEMBRETE === 40 && WA_MIN_MARGEM_FIM === 20, 'margens de 40 e 20 minutos antes do fim da janela');
 
 /* ---------- o fluxo de mentira ---------- */
 $GRAFO = ['id' => 'f1', 'nome' => 'Teste', 'inicial' => 'c_bot', 'humano' => 'c_hum', 'cards' => [
@@ -62,10 +71,12 @@ $ROTEIROS = [['slug' => 'turquia', 'titulo' => 'Turquia com Antalia', 'periodo' 
    essas e a guarda no laco, nao so o filtro que iria na query real. */
 function varre($conversas, $agora, $opt = []) {
     global $GRAFO, $ROTEIROS;
-    $M = ['envios' => [], 'conv' => [], 'lead' => [], 'log' => [], 'query' => null, 'seq' => [], 'grafo_chamado' => 0, 'executa' => []];
+    $M = ['envios' => [], 'conv' => [], 'lead' => [], 'log' => [], 'query' => null, 'queries' => [], 'seq' => [],
+          'grafo_chamado' => 0, 'executa' => [], 'percorre' => []];
     $leads = [['wa_id' => '+5548900000002', 'nome' => 'Marta']];
     $grafo_dep = array_key_exists('grafo', $opt) ? $opt['grafo'] : $GRAFO;
     $envio_ok = $opt['envio_ok'] ?? true;
+    $ultima = $opt['ultima'] ?? null;
 
     wa_motor_set_deps([
         'select' => function ($t, $q) { return []; },
@@ -82,8 +93,9 @@ function varre($conversas, $agora, $opt = []) {
     ]);
     $executa_real = 'wa_fluxo_executa';
     wa_timeout_set_deps([
-        'select' => function ($t, $q) use (&$M, $conversas, $leads) {
-            if ($t === 'po_wa_conversas') { $M['query'] = $q; return $conversas; }
+        'select' => function ($t, $q) use (&$M, $conversas, $leads, $ultima) {
+            if ($t === 'po_wa_conversas') { $M['query'] = $q; $M['queries'][] = $q; return $conversas; }
+            if ($t === 'po_wa_mensagens') { return $ultima === null ? [] : [['ts' => gmdate('c', $ultima)]]; }
             if ($t === 'po_leads') {
                 preg_match('/wa_id=eq\.([^&]+)/', $q, $m);
                 $wa = isset($m[1]) ? urldecode($m[1]) : null;
@@ -109,28 +121,49 @@ function varre($conversas, $agora, $opt = []) {
             if (isset($opt['executa'])) return call_user_func($opt['executa'], $g, $card, $wa, $ctx, $nome);
             return $executa_real($g, $card, $wa, $ctx, $nome);
         },
+        'percorre' => function (...$a) use (&$M) { $M['percorre'][] = $a; return 'fluxo'; },
+        'trava' => function ($wa, $espera) use ($opt) { return ($opt['travado'] ?? false) ? null : 'h'; },
+        'destrava' => function ($h) {},
     ]);
     $M['r'] = wa_varre_timeouts($agora);
     return $M;
 }
-function conv($wa, $estado, $card, $desde_h, $lembrete_h = null, $extra = []) {
-    global $agora;
+function conv($wa, $estado, $card, $desde = null, $lembrete = null, $extra = []) {
+    global $DESDE_A;
+    $desde = $desde ?? $DESDE_A;
     return array_merge(['wa_id' => $wa, 'estado' => $estado, 'card_atual' => $card, 'fluxo_versao_id' => 'v1',
-        'aguardando_desde' => h($agora, $desde_h), 'lembrete_at' => $lembrete_h === null ? null : h($agora, $lembrete_h),
+        'aguardando_desde' => gmdate('c', $desde), 'lembrete_at' => $lembrete === null ? null : gmdate('c', $lembrete),
         'roteiro_slug' => 'turquia', 'tentativas' => 0], $extra);
 }
 $W = '+5548900000002';
+$ZERO = ['lembretes' => 0, 'encerrados' => 0, 'fora_da_janela' => 0, 'agendados' => 0];
+
+/* 0. As contas de horario, puras */
+$sp = function ($iso) { return strtotime($iso . ' America/Sao_Paulo'); };
+ok(wa_horario_permitido($sp('2026-09-10 10:30')) === $sp('2026-09-10 10:30'), 'dentro do horario: sai na hora');
+ok(wa_horario_permitido($sp('2026-09-10 20:00')) === $sp('2026-09-11 09:00'), '20h ja e fora: vai para as 9h do dia seguinte');
+ok(wa_horario_permitido($sp('2026-09-10 23:10')) === $sp('2026-09-11 09:00'), 'noite: 9h do dia seguinte');
+ok(wa_horario_permitido($sp('2026-09-10 06:00')) === $sp('2026-09-10 09:00'), 'madrugada: 9h do mesmo dia');
+ok(wa_ultimo_horario($sp('2026-09-11 09:20')) === $sp('2026-09-11 09:20'), 'ultimo horario dentro: ele mesmo');
+ok(wa_ultimo_horario($sp('2026-09-11 21:20')) === $sp('2026-09-11 19:50'), 'ultimo horario depois das 20h: 19h50 do dia');
+ok(wa_ultimo_horario($sp('2026-09-11 06:20')) === $sp('2026-09-10 19:50'), 'ultimo horario de madrugada: 19h50 da vespera');
+// os exemplos levados a reuniao
+ok(wa_to_hora_lembrete($sp('2026-09-10 10:00'), $sp('2026-09-10 11:00')) === $sp('2026-09-11 09:20'), 'contato as 10h: ultimo lembrete as 9h20 do dia seguinte');
+ok(wa_to_hora_lembrete($sp('2026-09-10 22:00'), $sp('2026-09-11 09:00')) === $sp('2026-09-11 19:50'), 'contato as 22h: ultimo lembrete as 19h50 do dia seguinte');
+ok(wa_to_hora_lembrete($sp('2026-09-10 07:00'), $sp('2026-09-10 09:00')) === $sp('2026-09-10 19:50'), 'contato as 7h: ultimo lembrete as 19h50 do mesmo dia');
+ok(wa_to_hora_lembrete($sp('2026-09-10 10:00'), $sp('2026-09-11 09:00')) === null, 'pergunta perto demais do fim da janela: sem horario util');
 
 /* 1. A query seleciona por aguardando, nao pelos estados antigos */
 $M = varre([], $agora);
 ok(strpos($M['query'], 'estado=eq.aguardando') !== false, 'varre por aguardando');
 ok(strpos($M['query'], 'enviado_roteiro') === false, 'nao varre mais os estados antigos');
 ok(strpos($M['query'], 'order=aguardando_desde.asc&limit=500') !== false, 'ordem e limite preservados');
-ok($M['r'] === ['lembretes' => 0, 'encerrados' => 0, 'fora_da_janela' => 0], 'retorno ampliado, zerado');
+ok($M['r'] === $ZERO, 'retorno ampliado, zerado');
+ok(strpos($M['queries'][0], 'estado=eq.agendado&agendado_at=lte.') === 0, 'e varre tambem os agendados vencidos');
 
 /* 2. O texto do lembrete vem do CARD, com as variaveis substituidas */
-$M = varre([conv($W, 'aguardando', 'c_bot', 21)], $agora);
-ok($M['r']['lembretes'] === 1, 'lembrete as 21h (deu: ' . $M['r']['lembretes'] . ')');
+$M = varre([conv($W, 'aguardando', 'c_bot')], $HORA_A);
+ok($M['r']['lembretes'] === 1, 'lembrete no ultimo horario (deu: ' . $M['r']['lembretes'] . ')');
 ok($M['envios'] === [[$W, 'lembrete', 'Oi, viu o roteiro da Turquia com Antalia?']],
     'lembrete_texto do card, com o roteiro (veio: ' . json_encode($M['envios']) . ')');
 ok(count($M['conv'][$W]) === 1 && !empty($M['conv'][$W][0]['lembrete_at']), 'grava lembrete_at quando o envio saiu');
@@ -138,174 +171,149 @@ ok(count($M['log']) === 1 && $M['log'][0][0] === 'po_wa_mensagens' && $M['log'][
     'o lembrete entra no log de saida do robo (senao o eco virava handoff)');
 ok($M['lead'] === [], 'lembrete nao mexe no lead');
 
-/* 2b. {destino} NO LEMBRETE. Ela vem da CONVERSA (`destino_nome`), nao do
-   catalogo de roteiros, e o cron manda o lembrete horas depois - por fora da
-   mensagem em que a pessoa disse o destino. Sem o contexto da conversa
-   chegando a montagem das variaveis, a frase sai "abrir data para a ?": o
-   robo pergunta sobre um lugar que nao nomeia, e quem le nao sabe do que ele
-   esta falando. */
-$M = varre([conv($W, 'aguardando', 'c_dst', 21, null, ['destino_nome' => 'Itália'])], $agora);
-ok($M['r']['lembretes'] === 1, 'o lembrete do card de destino sai');
+/* 2b. {destino} NO LEMBRETE vem da CONVERSA (`destino_nome`). */
+$M = varre([conv($W, 'aguardando', 'c_dst', null, null, ['destino_nome' => 'Itália'])], $HORA_A);
 ok($M['envios'] === [[$W, 'lembrete', 'Ainda quer que eu avise quando abrir data para a Itália?']],
     '{destino} sai do destino gravado na conversa (veio: ' . json_encode($M['envios'], JSON_UNESCAPED_UNICODE) . ')');
-
-/* E sem destino gravado a variavel some e a pontuacao fecha, como as outras -
-   nunca uma chave crua para o cliente. A publicacao disso e barrada pela
-   regra 14 do validador; aqui se mede o que acontece se um grafo antigo ja
-   estiver no ar. */
-$M = varre([conv($W, 'aguardando', 'c_dst', 21)], $agora);
+$M = varre([conv($W, 'aguardando', 'c_dst')], $HORA_A);
 ok($M['envios'] === [[$W, 'lembrete', 'Ainda quer que eu avise quando abrir data para a?']],
-    'sem destino na conversa a variavel some, sem deixar chave crua (veio: ' . json_encode($M['envios'], JSON_UNESCAPED_UNICODE) . ')');
+    'sem destino na conversa a variavel some, sem deixar chave crua');
 
-/* 3. Cedo demais: nada, nem na borda de baixo */
-$M = varre([conv($W, 'aguardando', 'c_bot', 2), conv('+5548900000003', 'aguardando', 'c_bot', 19.9)], $agora);
-ok($M['envios'] === [] && $M['conv'] === [], 'antes das 20h nao incomoda');
-$M = varre([conv($W, 'aguardando', 'c_bot', 20)], $agora);
-ok($M['r']['lembretes'] === 1, 'em 20h exatas o lembrete sai');
-
-// Ja levou lembrete ha pouco: espera mais, esteja a janela aberta ou nao
-$M = varre([conv($W, 'aguardando', 'c_bot', 22, 2)], $agora);
-ok($M['envios'] === [] && $M['conv'] === [] && $M['lead'] === [], 'lembrete enviado ha 2h: a conversa espera mais, sem novo lembrete nem encerramento');
+/* 3. Cedo demais: nada */
+$M = varre([conv($W, 'aguardando', 'c_bot')], $ANTES_A);
+ok($M['envios'] === [] && $M['conv'] === [], 'antes do ultimo horario nao incomoda');
+// A janela e contada da ULTIMA FALA DO CLIENTE, lida do log de mensagens
+$M = varre([conv($W, 'aguardando', 'c_bot')], $HORA_A, ['ultima' => $DESDE_A + 3600]);
+ok($M['r']['lembretes'] === 1, 'fala registrada depois do aguardando_desde nao estica a janela');
+$M = varre([conv($W, 'aguardando', 'c_bot', $DESDE_A + 3600)], $HORA_A, ['ultima' => $DESDE_A]);
+ok($M['r']['lembretes'] === 1, 'pergunta agendada 1h depois da fala: o relogio e o da fala');
+// Ja levou lembrete: so resta encerrar, calado, no fim da janela
+$M = varre([conv($W, 'aguardando', 'c_bot', null, $HORA_A)], $HORA_A + 600);
+ok($M['envios'] === [] && $M['conv'] === [] && $M['lead'] === [], 'lembrete enviado: nada mais ate o fim da janela');
+$M = varre([conv($W, 'aguardando', 'c_bot', null, $HORA_A)], $FIM_A);
+ok($M['envios'] === [] && ($M['conv'][$W][0]['estado'] ?? '') === 'encerrado' && $M['r']['fora_da_janela'] === 0,
+    'no fim da janela, depois do lembrete: encerra sem mensagem e sem contar como perdido por janela');
 
 /* 4. Card com lembrete desligado nao manda lembrete */
-$M = varre([conv($W, 'aguardando', 'c_seco', 21)], $agora);
+$M = varre([conv($W, 'aguardando', 'c_seco')], $HORA_A);
 ok($M['r']['lembretes'] === 0 && $M['envios'] === [], 'card com lembrete desligado nao manda lembrete');
 
 /* 5. So grava lembrete_at se o envio saiu */
-$M = varre([conv($W, 'aguardando', 'c_bot', 21)], $agora, ['envio_ok' => false]);
+$M = varre([conv($W, 'aguardando', 'c_bot')], $HORA_A, ['envio_ok' => false]);
 ok($M['r']['lembretes'] === 0, 'envio falhado nao conta como lembrete');
 ok($M['conv'] === [] && $M['lead'] === [], 'envio falhado nao carimba lembrete_at nem encerra');
 ok($M['log'] === [], 'envio falhado nao entra no log de saida');
 
 /* 6. CADEIA PARADA (novo + card_atual) nunca recebe lembrete nem encerra */
-foreach ([2, 21, 30, 50, 300] as $horas) {
-    $M = varre([conv($W, 'novo', 'c_bot', $horas), conv('+5548900000003', 'novo', 'c_seco', $horas, $horas - 1)], $agora);
-    ok($M['envios'] === [] && $M['conv'] === [] && $M['lead'] === [] && $M['grafo_chamado'] === 0,
-        "cadeia parada ha {$horas}h nao e tocada");
-    ok($M['r'] === ['lembretes' => 0, 'encerrados' => 0, 'fora_da_janela' => 0], "cadeia parada ha {$horas}h nao conta");
+foreach ([$HORA_A, $FIM_A, $FIM_A + 86400 * 3] as $t) {
+    $M = varre([conv($W, 'novo', 'c_bot'), conv('+5548900000003', 'novo', 'c_seco', null, $DESDE_A + 3600)], $t);
+    ok($M['envios'] === [] && $M['conv'] === [] && $M['lead'] === [] && $M['grafo_chamado'] === 0, 'cadeia parada nao e tocada');
+    ok($M['r'] === $ZERO, 'cadeia parada nao conta');
 }
 
 /* 7. Humano, encerrado, qualificado: nunca tocados */
 foreach (['humano', 'encerrado', 'qualificado'] as $estado) {
-    $M = varre([conv($W, $estado, 'c_bot', 300), conv('+5548900000003', $estado, 'c_bot', 50, 30)], $agora);
+    $M = varre([conv($W, $estado, 'c_bot', $DESDE_A - 86400 * 5), conv('+5548900000003', $estado, 'c_bot')], $FIM_A);
     ok($M['envios'] === [] && $M['conv'] === [] && $M['lead'] === [], "conversa em $estado nao e tocada");
     ok($M['r']['encerrados'] === 0, "conversa em $estado nao e encerrada por relogio");
 }
-// aguardando sem card_atual (nao e espera de card): tambem nao
-$M = varre([conv($W, 'aguardando', null, 30)], $agora);
+$M = varre([conv($W, 'aguardando', null)], $HORA_A);
 ok($M['envios'] === [] && $M['conv'] === [], 'aguardando sem card_atual nao e tocada');
 
-/* 8. GUARDA DA JANELA: esperando ha mais de 24h nao recebe lembrete, encerra */
-$M = varre([conv($W, 'aguardando', 'c_bot', 25)], $agora);
-ok($M['r']['lembretes'] === 0 && $M['r']['fora_da_janela'] === 1 && $M['r']['encerrados'] === 1, 'fora da janela nao tenta enviar e encerra');
-ok($M['envios'] === [], 'nenhum envio fora da janela');
+/* 8. GUARDA DA JANELA: no fim dela, sem lembrete, encerra calado */
+$M = varre([conv($W, 'aguardando', 'c_bot')], $FIM_A);
+ok($M['r']['lembretes'] === 0 && $M['r']['fora_da_janela'] === 1 && $M['r']['encerrados'] === 1, 'fim da janela sem lembrete: encerra e conta como perdido por janela');
+ok($M['envios'] === [], 'nenhum envio no fim da janela');
 ok(($M['conv'][$W][0]['estado'] ?? '') === 'encerrado', 'conversa encerrada');
 ok(($M['lead'][$W][0]['status'] ?? '') === 'perdido', 'lead carimbado perdido');
-ok($M['grafo_chamado'] === 0, 'fora da janela nem consulta o fluxo');
-// a borda: 24h exatas ja e fora
-$M = varre([conv($W, 'aguardando', 'c_bot', 24)], $agora);
-ok($M['envios'] === [] && $M['r']['fora_da_janela'] === 1, 'em 24h exatas a janela ja fechou');
-// 23h59 ainda e dentro
-$M = varre([conv($W, 'aguardando', 'c_bot', 23.9)], $agora);
-ok($M['r']['lembretes'] === 1 && $M['r']['fora_da_janela'] === 0, 'em 23h54 ainda esta dentro da janela');
+ok($M['grafo_chamado'] === 0, 'no fim da janela nem consulta o fluxo');
 
-/* 9. CARIMBO perdido nos TRES caminhos de encerramento */
-$M = varre([conv($W, 'aguardando', 'c_bot', 46, 26)], $agora);                  // normal: lembrete + 24h
-ok($M['r']['encerrados'] === 1 && $M['r']['fora_da_janela'] === 0 && $M['envios'] === [], 'encerramento normal: encerra sem enviar nada');
-ok(($M['conv'][$W][0]['estado'] ?? '') === 'encerrado', 'normal: conversa encerrada');
-ok(($M['lead'][$W][0]['status'] ?? '') === 'perdido', 'normal: carimba perdido');
+/* 9. FORA DO HORARIO: passou do ultimo horario, mas sao 21h -> espera */
+$DESDE_B = strtotime('2026-09-11 01:00:00 UTC');    // 22h00 SP do dia 10
+$M = varre([conv($W, 'aguardando', 'c_bot', $DESDE_B)], strtotime('2026-09-11 22:40:00 UTC')); // 19h40
+ok($M['envios'] === [], 'cenario B: 19h40 ainda nao');
+$M = varre([conv($W, 'aguardando', 'c_bot', $DESDE_B)], strtotime('2026-09-11 22:50:00 UTC')); // 19h50
+ok($M['r']['lembretes'] === 1, 'cenario B: o ultimo lembrete sai as 19h50');
+$M = varre([conv($W, 'aguardando', 'c_bot', $DESDE_B)], strtotime('2026-09-12 00:30:00 UTC')); // 21h30
+ok($M['envios'] === [] && $M['conv'] === [], 'cron atrasado as 21h30 nao manda nada fora do horario');
 
-$M = varre([conv($W, 'aguardando', 'c_seco', 21)], $agora);                     // sem_resposta vazio (encerra seco)
+/* 10. CARIMBO perdido nos caminhos de encerramento */
+$M = varre([conv($W, 'aguardando', 'c_seco')], $HORA_A);
 ok(($M['conv'][$W][0]['estado'] ?? '') === 'encerrado' && ($M['lead'][$W][0]['status'] ?? '') === 'perdido', 'sem destino: encerra e carimba perdido');
 ok($M['envios'] === [], 'sem destino: nada enviado');
-
-$M = varre([conv($W, 'aguardando', 'c_off', 21)], $agora);                      // sem_resposta executado
+$M = varre([conv($W, 'aguardando', 'c_off')], $HORA_A);
 ok(($M['lead'][$W][0]['status'] ?? '') === 'perdido', 'sem_resposta: carimba perdido');
-
-$M = varre([conv($W, 'aguardando', 'c_bot', 30)], $agora);                      // fora da janela
-ok(($M['lead'][$W][0]['status'] ?? '') === 'perdido', 'fora da janela: carimba perdido');
-
-$M = varre([conv($W, 'aguardando', 'c_ruim', 21)], $agora);                     // tipo proibido
+$M = varre([conv($W, 'aguardando', 'c_ruim')], $HORA_A);
 ok(($M['lead'][$W][0]['status'] ?? '') === 'perdido', 'tipo proibido: carimba perdido');
 
-/* 10. sem_resposta: executa o card em vez de encerrar seco */
-$M = varre([conv($W, 'aguardando', 'c_off', 21)], $agora);
+/* 11. sem_resposta: o card e a mensagem final */
+$M = varre([conv($W, 'aguardando', 'c_off')], $HORA_A);
 ok($M['executa'] === ['c_txt'], 'o card de sem_resposta e executado');
 ok($M['envios'] === [[$W, 'executa', 'Vou encerrar por aqui.']], 'e a mensagem sai (veio: ' . json_encode($M['envios']) . ')');
 ok(($M['conv'][$W][0]['card_atual'] ?? '') === 'c_txt' && ($M['conv'][$W][0]['estado'] ?? '') === 'encerrado', 'a conversa segue para ele e encerra');
 ok($M['r']['encerrados'] === 1 && $M['r']['lembretes'] === 0, 'conta como encerrada');
-
-// card de texto que saiu: encerra, e a conversa fica no card
-$M = varre([conv($W, 'aguardando', 'c_off_t', 21)], $agora);
+$M = varre([conv($W, 'aguardando', 'c_off_t')], $HORA_A);
 ok(($M['conv'][$W][0]['card_atual'] ?? '') === 'c_aviso' && ($M['conv'][$W][0]['estado'] ?? '') === 'encerrado', 'card de texto enviado: encerra');
-// card `fim` cujo aviso falhou: o terminal independe do envio, encerra mesmo assim
-$M = varre([conv($W, 'aguardando', 'c_off', 21)], $agora, ['envio_ok' => false]);
+$M = varre([conv($W, 'aguardando', 'c_off')], $HORA_A, ['envio_ok' => false]);
 ok(($M['conv'][$W][0]['estado'] ?? '') === 'encerrado' && ($M['lead'][$W][0]['status'] ?? '') === 'perdido', 'fim com aviso falhado: encerra e carimba');
 
-/* 10b. O PADRAO DO BANCO: lembrete ligado E sem_resposta. A despedida tem de SAIR,
-   e antes da borda da janela (lembrete + 24h cairia sempre depois dela). */
-// lembrete saiu em desde+20h; em desde+22h30 ainda espera
-$M = varre([conv($W, 'aguardando', 'c_both', 22.5, 2.5)], $agora);
-ok($M['envios'] === [] && $M['conv'] === [], 'ate 1h antes da borda a conversa ainda espera');
-// em desde+23h (o min de lembrete+24h e desde+23h) a despedida sai, DENTRO da janela
-$M = varre([conv($W, 'aguardando', 'c_both', 23.2, 3.2)], $agora);
-ok($M['executa'] === ['c_aviso'], 'lembrete ligado: a despedida do sem_resposta e executada');
-ok($M['envios'] === [[$W, 'executa', 'Qualquer coisa, estou por aqui.']], 'e sai (veio: ' . json_encode($M['envios']) . ')');
-ok($M['r']['encerrados'] === 1 && $M['r']['fora_da_janela'] === 0, 'encerra dentro da janela, nao conta como fora dela');
-ok(($M['lead'][$W][0]['status'] ?? '') === 'perdido', 'e carimba perdido');
-// a despedida sai ANTES das 24h: nenhuma varredura dentro da janela a deixa para depois
-foreach ([23.0, 23.5, 23.99] as $idade_h) {
-    $M = varre([conv($W, 'aguardando', 'c_both', $idade_h, $idade_h - 20)], $agora);
-    ok($M['executa'] === ['c_aviso'], "despedida sai com {$idade_h}h de espera");
-}
-// o fluxo completo, do lembrete a despedida, numa conversa so
-$M = varre([conv($W, 'aguardando', 'c_both', 20.5)], $agora);
-ok($M['r']['lembretes'] === 1 && $M['envios'][0][1] === 'lembrete', 'primeiro o lembrete (20h30)');
+/* 11b. Lembrete ligado E sem_resposta: UMA mensagem so, a do lembrete */
+$M = varre([conv($W, 'aguardando', 'c_both')], $HORA_A);
+ok($M['envios'] === [[$W, 'lembrete', 'Oi, ainda por ai?']] && $M['executa'] === [], 'lembrete ligado: so o lembrete sai, o sem_resposta nao');
+$M = varre([conv($W, 'aguardando', 'c_both', null, $HORA_A)], $FIM_A);
+ok($M['envios'] === [] && $M['executa'] === [] && ($M['conv'][$W][0]['estado'] ?? '') === 'encerrado', 'e no fim da janela encerra calado');
 
-/* 10c. sem_resposta para `marca`: o status que ele grava VENCE o perdido */
-$M = varre([conv($W, 'aguardando', 'c_off_m', 21)], $agora);
+/* 11c. sem_resposta para `marca`: o status que ele grava VENCE o perdido */
+$M = varre([conv($W, 'aguardando', 'c_off_m')], $HORA_A);
 ok($M['executa'] === ['c_marca'], 'o marca e executado');
 $ult = null; foreach ($M['seq'] as $e) if (isset($e[1]['status'])) $ult = $e[1]['status'];
-ok($ult === 'atendimento', 'o ultimo status gravado e o do marca, nao perdido (veio: ' . json_encode($M['seq']) . ')');
-ok(($M['seq'][0][0] ?? '') === 'cron' && ($M['seq'][0][1]['status'] ?? '') === 'perdido' && ($M['seq'][1][0] ?? '') === 'executa', 'o perdido e carimbado ANTES do marca, para o marca poder vencer');
-ok(($M['conv'][$W][0]['estado'] ?? '') === 'encerrado' && ($M['conv'][$W][0]['card_atual'] ?? '') === 'c_marca', 'e a conversa encerra no marca');
-ok($M['r']['encerrados'] === 1, 'conta como encerrada');
+ok($ult === 'atendimento', 'o ultimo status gravado e o do marca, nao perdido');
+ok(($M['seq'][0][0] ?? '') === 'cron' && ($M['seq'][0][1]['status'] ?? '') === 'perdido' && ($M['seq'][1][0] ?? '') === 'executa', 'o perdido e carimbado ANTES do marca');
 
-/* 11. sem_resposta para card que ESPERA nunca e executado pelo cron */
-$M = varre([conv($W, 'aguardando', 'c_ruim', 21)], $agora);
+/* 12. sem_resposta para card que ESPERA nunca e executado pelo cron */
+$M = varre([conv($W, 'aguardando', 'c_ruim')], $HORA_A);
 ok($M['executa'] === [] && $M['envios'] === [], 'o cron recusa executar card que espera');
-ok(($M['conv'][$W][0]['estado'] ?? '') === 'encerrado', 'e encerra em vez de mandar botoes de madrugada');
+ok(($M['conv'][$W][0]['estado'] ?? '') === 'encerrado', 'e encerra em vez de mandar botoes');
 
-/* 12. sem_resposta para a humana: entrega, nao carimba perdido */
-$M = varre([conv($W, 'aguardando', 'c_p_hum', 21)], $agora);
-ok(($M['conv'][$W][0]['estado'] ?? '') === 'humano' && ($M['conv'][$W][0]['silenciado_at'] ?? '') === gmdate('c', $agora), 'entregue a humana e silenciada, com o relogio da varredura');
-ok($M['r']['encerrados'] === 0, 'entregar a humana nao conta como encerrada');
-ok(!isset($M['lead'][$W][0]['status']), 'entrega a humana nao e encerramento: nao carimba perdido');
-// mesmo com o aviso falhando, a humana recebe
-$M = varre([conv($W, 'aguardando', 'c_p_hum', 21)], $agora, ['envio_ok' => false]);
-ok(($M['conv'][$W][0]['estado'] ?? '') === 'humano', 'aviso falhado: a conversa vai para a humana assim mesmo');
+/* 13. sem_resposta para a humana: entrega, nao carimba perdido */
+$M = varre([conv($W, 'aguardando', 'c_p_hum')], $HORA_A);
+ok(($M['conv'][$W][0]['estado'] ?? '') === 'humano' && ($M['conv'][$W][0]['silenciado_at'] ?? '') === gmdate('c', $HORA_A), 'entregue a humana e silenciada');
+ok($M['r']['encerrados'] === 0 && !isset($M['lead'][$W][0]['status']), 'entrega a humana nao e encerramento');
 
-/* 13. sem_resposta que nao saiu e sem destino terminal: fica para a proxima */
-$M = varre([conv($W, 'aguardando', 'c_off_t', 21)], $agora, ['envio_ok' => false]);
-ok($M['executa'] === ['c_aviso'], 'tentou executar o card de texto');
-ok($M['conv'] === [] && $M['lead'] === [] && $M['r']['encerrados'] === 0, 'envio do sem_resposta falhou: nada avanca, tenta na proxima');
+/* 14. sem_resposta que nao saiu e sem destino terminal: fica para a proxima */
+$M = varre([conv($W, 'aguardando', 'c_off_t')], $HORA_A, ['envio_ok' => false]);
+ok($M['executa'] === ['c_aviso'] && $M['conv'] === [] && $M['lead'] === [], 'envio do sem_resposta falhou: nada avanca');
 
-/* 14. grafo null = "nao sei": nao envia, nao avanca, nao encerra */
-$M = varre([conv($W, 'aguardando', 'c_bot', 21), conv('+5548900000003', 'aguardando', 'c_off', 21)], $agora, ['grafo' => null]);
-ok($M['envios'] === [] && $M['conv'] === [] && $M['lead'] === [], 'grafo indisponivel: nada e feito');
-ok($M['r'] === ['lembretes' => 0, 'encerrados' => 0, 'fora_da_janela' => 0], 'e nada e contado');
-// versao vazia e card inexistente tambem so ficam para depois
-$M = varre([conv($W, 'aguardando', 'c_bot', 21, null, ['fluxo_versao_id' => null])], $agora);
+/* 15. grafo null = "nao sei": nao envia, nao avanca, nao encerra */
+$M = varre([conv($W, 'aguardando', 'c_bot'), conv('+5548900000003', 'aguardando', 'c_off')], $HORA_A, ['grafo' => null]);
+ok($M['envios'] === [] && $M['conv'] === [] && $M['lead'] === [] && $M['r'] === $ZERO, 'grafo indisponivel: nada e feito');
+$M = varre([conv($W, 'aguardando', 'c_bot', null, null, ['fluxo_versao_id' => null])], $HORA_A);
 ok($M['envios'] === [] && $M['conv'] === [], 'sem versao registrada: nada e feito');
-$M = varre([conv($W, 'aguardando', 'c_fantasma', 21)], $agora);
+$M = varre([conv($W, 'aguardando', 'c_fantasma')], $HORA_A);
 ok($M['envios'] === [] && $M['conv'] === [], 'card que nao existe mais na versao: nada e feito');
 
-/* 15. Lembrete com texto que fica vazio nao vira mensagem em branco */
+/* 16. Lembrete com texto que fica vazio nao vira mensagem em branco */
 $G3 = $GRAFO; $G3['cards']['c_bot']['lembrete_texto'] = '{x}';
-$M = varre([conv($W, 'aguardando', 'c_bot', 21)], $agora, ['grafo' => $G3]);
-ok($M['envios'] === [] && $M['r']['lembretes'] === 0, 'lembrete que renderiza vazio nao manda mensagem em branco');
+$M = varre([conv($W, 'aguardando', 'c_bot')], $HORA_A, ['grafo' => $G3]);
+ok($M['r']['lembretes'] === 0 && !in_array([$W, 'lembrete', ''], $M['envios'], true), 'lembrete que renderiza vazio nao manda mensagem em branco');
 
-/* 16. O lembrete e registrado como saida do robo */
+/* 17. AGENDADOS: o card com atraso sai pelo cron, na hora e no horario */
+$AG = conv($W, 'agendado', 'c_bot', $DESDE_A, null, ['agendado_at' => gmdate('c', $HORA_A - 60)]);
+$M = varre([$AG], $HORA_A);
+ok(count($M['percorre']) === 1 && $M['r']['agendados'] === 1, 'agendado vencido: a cadeia e retomada');
+$a = $M['percorre'][0];
+ok($a[0] === $W && $a[4] === 'c_bot' && $a[6] === false && $a[7] === 'c_bot', 'retoma do card agendado, sem reestampar a versao, e pulando o atraso so dele');
+ok(($a[5]['roteiro_slug'] ?? '') === 'turquia', 'com o roteiro da conversa no contexto');
+$M = varre([conv($W, 'agendado', 'c_bot', $DESDE_A, null, ['agendado_at' => gmdate('c', $HORA_A + 600)])], $HORA_A);
+ok($M['percorre'] === [], 'agendado para depois: ainda nao');
+$M = varre([$AG], strtotime('2026-09-12 00:30:00 UTC'));
+ok($M['percorre'] === [] && $M['queries'] === [$M['query']], 'fora do horario comercial: nem consulta os agendados');
+$M = varre([$AG], $HORA_A, ['travado' => true]);
+ok($M['percorre'] === [], 'conversa travada pelo webhook: fica para a proxima');
+$M = varre([conv($W, 'agendado', 'c_bot', $DESDE_A, null, ['agendado_at' => gmdate('c', $DESDE_A + 3600)])], $FIM_A);
+ok($M['percorre'] === [] && ($M['conv'][$W][0]['estado'] ?? '') === 'encerrado', 'agendado que perdeu a janela: encerra sem mandar');
+
+/* 18. O lembrete e registrado como saida do robo */
 $fonte = file_get_contents(__DIR__ . '/../lib/wa-timeout.php');
 ok(strpos($fonte, 'wa_registra_saida') !== false, 'o lembrete e registrado como saida do robo');
 ok(strpos($fonte, "'estado=eq.aguardando&") !== false, 'a query do fonte varre por aguardando');

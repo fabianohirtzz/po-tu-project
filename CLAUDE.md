@@ -199,6 +199,34 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 
 ## Estado atual
 
+> ### ▲ AJUSTES DA REUNIÃO DE 07/12/2026 (ata + PDF da Laís): CÓDIGO NO AR, FLUXO AINDA NÃO PUBLICADO
+>
+> - **Motor:** card com pausa (`config.atraso_min`, 1 a 240): a cadeia para ANTES dele, a conversa fica
+>   `estado = agendado` (`po_wa_conversas.agendado_at`, migration `2026-12-07-conversa-agendada.sql`,
+>   **rodada**) e o cron o envia, só entre **9h e 20h** (São Paulo; último horário 19h50). Quem escreve
+>   durante a pausa vai para a equipe, salvo cortesia ("obrigada", reação). `opcao_nao` faz o "não"
+>   digitado valer em card de 3 botões. Regra 19 do validador. Variável `{apresentacao}` (descrição
+>   curta, 400). Nome do PDF = título + ano ("Vietnã Completo com Tailândia 2027.pdf"). Lead de anúncio
+>   não recebe a saudação do atalho. Rajada: `unsupported` seguido de texto no 1º contato não responde
+>   (e o webhook grava o lote inteiro antes de processar).
+> - **Lembretes:** UMA mensagem no último horário permitido antes de a janela de 24h vencer (contada da
+>   última fala do cliente, margem 40 min); depois encerra calado (margem 20 min). Card com lembrete
+>   manda o lembrete; sem lembrete roda o `sem_resposta`. **Cron a cada 10 min** (`*/10`, trocado em 07/12).
+> - **Rascunho da triagem alterado (não publicado):** atalho de roteiro e lista passam pelo card novo
+>   "Apresentação do roteiro" (026) antes do PDF; qualificação (007) 1h depois do PDF, 3 botões
+>   "Posso nessa data" / "Estou avaliando" / "Prefiro outras datas", atalhos "não li" (028) e
+>   "avaliando" (027); outras datas → marca perdido por data → link do site (029, sem lista de espera,
+>   decisão A); sem resposta → "Último lembrete" (030). **Para publicar falta apagar os cards órfãos
+>   014 e 020** (o portão do MCP recusa `delete`): `delete from po_wa_cards where id in
+>   ('c1000000-0000-4000-8000-000000000014','c1000000-0000-4000-8000-000000000020');` no SQL Editor.
+> - **Site:** botão "Reserve pelo WhatsApp" do roteiro manda "Olá, gostaria de mais informações sobre o
+>   roteiro X" (o `origem.js` do Carlos mantém o texto e acrescenta o `(ref ...)`; o robô reconhece os 7
+>   roteiros à venda pela frase). Home no celular: menu colado no topo, sem subtítulo, sem WhatsApp
+>   flutuante, folga para o "Sobre", data numa linha (`style.css?v=24`). Painel: contador da descrição
+>   curta (160 caracteres = 4 linhas a 360px; avisa, não trava), servidor `app.js?v=38`.
+> - **PDFs comprimidos no mesmo nome** (Vietnã 25,8→5,8 MB, Grécia 25,1→7,4, Peru 17,1→4,0, Puglia
+>   13,7→4,2, Escandinávia 5,8→3,6). Originais em `~/.claude/projects/<projeto>/backups/pdf-originais-2026-12-07/`.
+>
 > ### ■ ROBÔ DESLIGADO EM 07/12/2026 (pedido do Fabiano, para ajustes)
 >
 > `DELETE /subscribed_apps` na WABA `374665579072339`; `GET` conferido devolve `data: []`. Fluxos seguem

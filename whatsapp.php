@@ -57,7 +57,19 @@ if (function_exists('fastcgi_finish_request')) {
 
 try {
     $json = json_decode($corpo, true);
+    /* O LOTE INTEIRO E GRAVADO ANTES de qualquer processamento (07/12/2026).
+       A Meta entrega mensagens seguidas da mesma pessoa no mesmo POST; com a
+       gravacao intercalada, o motor processava a primeira sem saber que a
+       segunda existia, e a regra da rajada (wa_processar_evento, primeiro
+       contato `unsupported`) nao tinha como ve-la. */
+    $lote = [];
     foreach (wa_parse_evento(is_array($json) ? $json : []) as $ev) {
+        if ($ev['wamid'] !== '' && $ev['tipo'] !== 'status') {
+            if (wa_registra_evento($ev) === 'duplicado') continue;
+        }
+        $lote[] = $ev;
+    }
+    foreach ($lote as $ev) {
         // Idempotencia por wamid, EXCETO para eventos de status (entregue,
         // lido, falhou). O wamid de um status NAO identifica o status: e o
         // wamid da MENSAGEM A QUE ELE SE REFERE (lib/wa-webhook.php monta
@@ -76,9 +88,6 @@ try {
         // o wamid e referencia a mensagem, nao identidade unica da linha.
         // Para as demais: 'duplicado' pula; 'falha' processa assim mesmo,
         // porque perder mensagem de cliente e pior que duplicar.
-        if ($ev['wamid'] !== '' && $ev['tipo'] !== 'status') {
-            if (wa_registra_evento($ev) === 'duplicado') continue;
-        }
         wa_processar($ev);
     }
 } catch (Throwable $e) {

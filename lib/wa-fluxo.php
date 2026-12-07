@@ -69,6 +69,63 @@ function wa_fl_call($nome, ...$args) { return call_user_func_array(wa_fl_dep($no
 const WA_CARD_TIPOS    = ['texto','botoes','lista','roteiros','pdf','marca','ir_para_fluxo','humano','fim'];
 const WA_CARD_ESPERA   = ['botoes','lista','roteiros'];          // cards que param e esperam o cliente
 
+/* ---------- horario comercial e atraso de card (reuniao de 07/12/2026) ----------
+   Nada que o robo manda SOZINHO (card agendado, ultimo lembrete) sai antes das
+   9h nem depois das 20h, no horario de Sao Paulo. Resposta imediata a uma
+   mensagem do cliente nao passa por aqui: quem escreveu as 23h e esta
+   esperando a resposta.
+
+   `config.atraso_min` num card: a cadeia PARA antes dele e o cron o executa
+   depois desse tempo (ajustado ao horario comercial). Nasceu da pergunta de
+   qualificacao, que agora sai 1 hora depois do PDF em vez de logo atras dele.
+   Teto de 240 min: com o PDF as 20h a pergunta ja vai para as 9h do dia
+   seguinte, 13h depois, e tudo tem de caber nas 24h gratuitas da Meta. */
+const WA_HORA_INICIO   = 9;
+const WA_HORA_FIM      = 20;     // exclusivo: 20:00 ja e fora
+const WA_FUSO          = 'America/Sao_Paulo';
+const WA_FLUXO_ATRASO_MAX = 240;
+
+function wa_fluxo_atraso($card) {
+    $v = is_array($card) ? ($card['config']['atraso_min'] ?? 0) : 0;
+    if (!is_int($v) && !(is_string($v) && ctype_digit($v)) && !(is_float($v) && floor($v) == $v)) return 0;
+    $v = (int) $v;
+    return ($v > 0 && $v <= WA_FLUXO_ATRASO_MAX) ? $v : 0;
+}
+
+/* O primeiro instante PERMITIDO a partir de $ts: ele mesmo, se ja estiver
+   entre 9h e 20h; senao as 9h (de hoje, se for madrugada; de amanha, se ja
+   passou das 20h). Pura. */
+function wa_horario_permitido($ts) {
+    $d = (new DateTime('@' . (int) $ts))->setTimezone(new DateTimeZone(WA_FUSO));
+    $h = (int) $d->format('G');
+    if ($h >= WA_HORA_INICIO && $h < WA_HORA_FIM) return (int) $ts;
+    if ($h >= WA_HORA_FIM) $d->modify('+1 day');
+    $d->setTime(WA_HORA_INICIO, 0, 0);
+    return $d->getTimestamp();
+}
+
+/* O ULTIMO instante permitido que nao passa de $limite: ele mesmo, se estiver
+   entre 9h e 19h50; senao 19h50 do dia (depois das 20h) ou do dia anterior
+   (madrugada). 19h50 e nao 20h00 porque o cron roda de 10 em 10 minutos:
+   o envio marcado para as 20h00 sairia as 20h0x. Pura. */
+function wa_ultimo_horario($limite) {
+    $d = (new DateTime('@' . (int) $limite))->setTimezone(new DateTimeZone(WA_FUSO));
+    $h = (int) $d->format('G');
+    $m = (int) $d->format('i');
+    $minutos = $h * 60 + $m;
+    $ini = WA_HORA_INICIO * 60;
+    $fim = WA_HORA_FIM * 60 - 10;
+    if ($minutos >= $ini && $minutos <= $fim) return (int) $limite;
+    if ($minutos < $ini) $d->modify('-1 day');
+    $d->setTime(intdiv($fim, 60), $fim % 60, 0);
+    return $d->getTimestamp();
+}
+
+/* Agora e horario de o robo falar sozinho? Pura. */
+function wa_em_horario($ts) {
+    return wa_horario_permitido($ts) === (int) $ts;
+}
+
 /* ATALHOS: a frase do cliente lida no proprio card, em vez de um card
    satelite por card que espera. Lista FECHADA, como todas as listas deste
    subsistema - tipo fora dela bloqueia a publicacao.
@@ -89,8 +146,8 @@ const WA_CARD_TERMINAL = ['humano','fim'];            // cards sem saida
 const WA_SEM_RESPOSTA_TIPOS = ['texto','marca','humano','fim'];
 
 /* ---------- variaveis de texto ---------- */
-const WA_FLUXO_VARS         = ['roteiro','data','datas','destino'];
-const WA_FLUXO_VARS_ROTEIRO = ['roteiro','data','datas'];   // as que dependem de haver roteiro no contexto
+const WA_FLUXO_VARS         = ['roteiro','data','datas','destino','apresentacao'];
+const WA_FLUXO_VARS_ROTEIRO = ['roteiro','data','datas','apresentacao'];   // as que dependem de haver roteiro no contexto
 /* {destino} depende de OUTRA coisa: de a conversa ter passado por um atalho
    do tipo `destino`, que e o unico lugar que semeia `destino_nome`. Lista
    propria, e nao um item a mais em WA_FLUXO_VARS_ROTEIRO, porque misturar as
@@ -105,7 +162,10 @@ const WA_FLUXO_VARS_DESTINO = ['destino'];
 /* {destino} vale 40: e nome de pais ou regiao, nunca frase. O teto existe
    para a analise de pior caso nao mentir, e um nome longo cortado em 40
    ("Emirados Arabes Unidos" tem 22) nao perde nada. */
-const WA_FLUXO_VAR_MAX      = ['roteiro' => 60, 'data' => 40, 'datas' => 300, 'destino' => 40];
+/* {apresentacao} (07/12/2026) vale 400: e a descricao curta do roteiro, a mesma
+   do card do site, que a Lais escreve no painel (hoje entre 114 e 169
+   caracteres). Fica de fora do card de PDF, cuja legenda para em 1024. */
+const WA_FLUXO_VAR_MAX      = ['roteiro' => 60, 'data' => 40, 'datas' => 300, 'destino' => 40, 'apresentacao' => 400];
 
 /* Limite de caracteres por tipo de card, contado na expansao de pior caso.
    Corpo interativo e legenda de documento: 1024. Texto simples: 4096. */
@@ -163,6 +223,7 @@ function wa_fluxo_vars_do_roteiro($r, $nome, $ctx = []) {
         'data'    => $data,
         'datas'   => $datas,
         'destino' => trim((string) (is_array($ctx) ? ($ctx['destino_nome'] ?? '') : '')),
+        'apresentacao' => is_array($r) ? trim(preg_replace('/\s+/u', ' ', (string) ($r['descricao_curta'] ?? ''))) : '',
     ];
     foreach (WA_FLUXO_VAR_MAX as $k => $max) $vars[$k] = wa_fluxo_corta($vars[$k], $max);
     return $vars;
@@ -726,15 +787,30 @@ function wa_fluxo_polaridade($texto) {
     return null;
 }
 
+/* TRES OPCOES (07/12/2026): a qualificacao passou a ter "Posso nessa data",
+   "Estou avaliando" e "Prefiro outras datas". "Prefiro outras datas" nao se
+   le como nao pelo rotulo, entao o card diz qual e a opcao do NAO em
+   `config.opcao_nao` (id de uma opcao dele). Com ela vale card de 2 ou 3
+   opcoes; sem ela, so o caso de antes: duas opcoes, um sim e um nao pelo
+   rotulo. Em qualquer caso, exatamente UM sim e UM nao, senao nada decide. */
 function wa_fluxo_opcao_sim_nao($card, $texto) {
     $opcoes = array_values((array) ($card['opcoes'] ?? []));
-    if (count($opcoes) !== 2) return null;
-    $pol = [];
-    foreach ($opcoes as $o) $pol[] = wa_fluxo_polaridade((string) ($o['rotulo'] ?? ''));
-    if (!in_array(true, $pol, true) || !in_array(false, $pol, true)) return null;
+    $n = count($opcoes);
+    $nao_cfg = (string) ($card['config']['opcao_nao'] ?? '');
+    if ($nao_cfg === '' && $n !== 2) return null;
+    if ($n < 2 || $n > 3) return null;
+    $sim = []; $nao = [];
+    foreach ($opcoes as $i => $o) {
+        $id = (string) ($o['id'] ?? '');
+        if ($nao_cfg !== '' && $id === $nao_cfg) { $nao[] = $i; continue; }
+        $pol = wa_fluxo_polaridade((string) ($o['rotulo'] ?? ''));
+        if ($pol === true) $sim[] = $i;
+        elseif ($pol === false && $nao_cfg === '') $nao[] = $i;
+    }
+    if (count($sim) !== 1 || count($nao) !== 1) return null;
     $p = wa_fluxo_polaridade((string) $texto);
     if ($p === null) return null;
-    return (string) ($opcoes[array_search($p, $pol, true)]['id'] ?? '') ?: null;
+    return (string) ($opcoes[$p ? $sim[0] : $nao[0]]['id'] ?? '') ?: null;
 }
 
 /* Destino do "sem resposta" do card, ou null. */
@@ -876,6 +952,28 @@ function wa_fluxo_valida($fluxo, $cards, $outros = []) {
             $acha(18, $id, 'O card ' . $nome($id) . ' tem um caminho para roteiro de saídas semanais, mas esse caminho só funciona em card que segue sozinho para o próximo.');
         } elseif (!$existe($d) || $d === $id) {
             $acha(18, $id, 'No card ' . $nome($id) . ', o caminho para roteiro de saídas semanais não leva a nenhum outro card que exista.');
+        }
+    }
+
+    /* 19. Atraso do card e opcao do "nao" digitado (07/12/2026). O atraso e
+       numero inteiro de minutos entre 1 e o teto, e nunca no card inicial (o
+       primeiro contato espera resposta na hora). A `opcao_nao` tem de ser uma
+       opcao do proprio card de botoes. */
+    foreach ($C as $id => $c) {
+        if (array_key_exists('atraso_min', $c['config'])) {
+            $v = $c['config']['atraso_min'];
+            if ($v !== null && $v !== '' && $v !== 0 && wa_fluxo_atraso($c) === 0) {
+                $acha(19, $id, 'No card ' . $nome($id) . ', o tempo de espera antes de enviar tem de ser um número de minutos entre 1 e ' . WA_FLUXO_ATRASO_MAX . '.');
+            } elseif (wa_fluxo_atraso($c) > 0 && $id === ($g['inicial'] ?? null)) {
+                $acha(19, $id, 'O card ' . $nome($id) . ' é o começo do fluxo e não pode esperar antes de enviar: quem escreveu está aguardando a resposta.');
+            }
+        }
+        $nao = (string) ($c['config']['opcao_nao'] ?? '');
+        if ($nao !== '') {
+            $ids = array_map(function ($o) { return (string) ($o['id'] ?? ''); }, (array) $c['opcoes']);
+            if ($c['tipo'] !== 'botoes' || !in_array($nao, $ids, true)) {
+                $acha(19, $id, 'No card ' . $nome($id) . ', a opção que vale como "não" digitado não é um botão deste card.');
+            }
         }
     }
 
@@ -1422,6 +1520,22 @@ function wa_fluxo_porta($ev, $fluxos) {
    `ir_para_fluxo` nao envia nada: quem carrega o outro grafo e o chamador. */
 const WA_SITE = 'https://pereiraoliveiraturismo.com.br';   // dono unico; wa-motor.php usa este
 
+/* O nome do arquivo que o cliente ve no WhatsApp (reuniao de 07/12/2026):
+   "Vietnã Completo com Tailândia 2027.pdf", com maiusculas, acentos e o ano
+   da saida, no lugar do slug ("vietna-tailandia.pdf"). O ano so entra se o
+   titulo ainda nao o tiver. Caractere que nenhum sistema aceita em nome de
+   arquivo sai; sem titulo, fica o slug de sempre. Pura. */
+function wa_fluxo_nome_pdf($roteiro, $slug) {
+    $t = is_array($roteiro) ? trim((string) ($roteiro['titulo'] ?? '')) : '';
+    $t = trim(preg_replace('/\s+/u', ' ', preg_replace('#[\\/:*?"<>|\x00-\x1F]+#u', ' ', $t)));
+    if ($t === '') return (string) $slug . '.pdf';
+    $saida = po_data_saida($roteiro);
+    $ano = $saida ? substr($saida, 0, 4) : '';
+    if ($ano !== '' && strpos($t, $ano) === false) $t .= ' ' . $ano;
+    if (mb_strlen($t, 'UTF-8') > 120) $t = rtrim(mb_substr($t, 0, 120, 'UTF-8'));
+    return $t . '.pdf';
+}
+
 function wa_fluxo_executa($grafo, $card_id, $wa_id, $ctx, $nome) {
     $res = function ($ok, $extra = []) use (&$ctx) {
         return array_merge(['ok' => $ok, 'wamid' => null, 'espera' => false, 'terminal' => null, 'ctx' => $ctx, 'erro' => null], $extra);
@@ -1592,7 +1706,7 @@ function wa_fluxo_executa($grafo, $card_id, $wa_id, $ctx, $nome) {
             $texto = trim($corpo . "\n\n" . WA_SITE . '/roteiros/' . $slug);
             return $saiu(wa_fl_call('send_text', $wa_id, $texto), 'text', $texto, false);
         }
-        $envio = wa_fl_call('send_doc', $wa_id, $roteiro['pdf_url'], $slug . '.pdf', $corpo);
+        $envio = wa_fl_call('send_doc', $wa_id, $roteiro['pdf_url'], wa_fluxo_nome_pdf($roteiro, $slug), $corpo);
         if (!empty($envio['ok'])) wa_fl_call('pausa', WA_FLUXO_PAUSA_DOC);
         return $saiu($envio, 'document', $corpo, false);
 

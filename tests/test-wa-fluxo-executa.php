@@ -68,7 +68,14 @@ ok($ENVIADAS[0] === ['text', 'Ola, tudo bem?'], 'card texto usa send_text');
 zera();
 $r = wa_fluxo_executa($g, 'pdf', $fone, $ct, 'Marta');
 ok($ENVIADAS[0][0] === 'doc' && $ENVIADAS[0][1] === 'https://exemplo/t.pdf', 'manda o pdf_url do roteiro');
-ok($ENVIADAS[0][2] === 'Segue o Turquia com Antalia' && $ENVIADAS[0][3] === 'turquia.pdf', 'legenda com a variavel e arquivo pelo slug');
+ok($ENVIADAS[0][2] === 'Segue o Turquia com Antalia', 'legenda com a variavel');
+/* Nome do arquivo (07/12/2026): o titulo do roteiro, com acentos, e o ano da
+   saida quando o roteiro tem data. Nunca mais o slug. */
+ok(substr((string) $ENVIADAS[0][3], -4) === '.pdf' && strpos((string) $ENVIADAS[0][3], 'Turquia com Antalia') === 0, 'arquivo pelo titulo do roteiro (veio: ' . $ENVIADAS[0][3] . ')');
+ok(wa_fluxo_nome_pdf(['titulo' => 'Vietnã Completo com Tailândia', 'periodo' => 'De 24/02/2027 a 13/03/2027'], 'v') === 'Vietnã Completo com Tailândia 2027.pdf', 'titulo + ano da saida');
+ok(wa_fluxo_nome_pdf(['titulo' => 'Grécia 2027', 'periodo' => 'De 01/05/2027 a 10/05/2027'], 'g') === 'Grécia 2027.pdf', 'ano nao repete quando o titulo ja tem');
+ok(wa_fluxo_nome_pdf(['titulo' => 'Peru: A/B'], 'peru') === 'Peru A B.pdf', 'sem data, sem ano; caractere proibido em arquivo sai');
+ok(wa_fluxo_nome_pdf(['titulo' => ''], 'peru') === 'peru.pdf', 'sem titulo, o slug de sempre');
 ok($r['ok'] === true && $r['espera'] === false, 'card pdf nao espera');
 
 /* 3b. Pausa depois do PDF (teste real de 25/11/2026). O documento demora mais
