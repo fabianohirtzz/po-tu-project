@@ -254,6 +254,8 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 > de destino só lia TEXTO. Agora a transcrição passa pelos atalhos do card, e quando a IA só acha "equipe" ou "lista"
 > a frase passa pelos atalhos de destino/encerrado do card atual e do inicial (card 022, lista de espera). Escolha clara
 > da IA nunca é trocada; roteiro à venda nunca vira "sem data".
+> **Triagem versão 9 (08/12):** card 004 "Atendimento humano" fala em "nossa equipe", não mais no nome da Laís (nenhum
+> texto do fluxo cita o nome dela). v9 = cópia da v8 com só esse texto trocado, conferido por diferença de grafo.
 >
 > ### ▶ ROBÔ RELIGADO EM 08/12/2026 (pedido do Fabiano)
 >
