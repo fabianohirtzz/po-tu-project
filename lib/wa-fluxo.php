@@ -223,10 +223,20 @@ function wa_fluxo_vars_do_roteiro($r, $nome, $ctx = []) {
         'data'    => $data,
         'datas'   => $datas,
         'destino' => trim((string) (is_array($ctx) ? ($ctx['destino_nome'] ?? '') : '')),
-        'apresentacao' => is_array($r) ? trim(preg_replace('/\s+/u', ' ', (string) ($r['descricao_curta'] ?? ''))) : '',
+        'apresentacao' => wa_fluxo_apresentacao($r),
     ];
     foreach (WA_FLUXO_VAR_MAX as $k => $max) $vars[$k] = wa_fluxo_corta($vars[$k], $max);
     return $vars;
+}
+
+/* {apresentacao} (08/12/2026): o texto escrito para o WhatsApp na aba Fluxo
+   (`wa_apresentacao`) e, vazio, a descricao curta do site. Sempre numa linha
+   so: quebra de linha no meio da apresentacao foi pedido explicito de tirar. */
+function wa_fluxo_apresentacao($r) {
+    if (!is_array($r)) return '';
+    $um = function ($s) { return trim(preg_replace('/\s+/u', ' ', (string) $s)); };
+    $proprio = $um($r['wa_apresentacao'] ?? '');
+    return $proprio !== '' ? $proprio : $um($r['descricao_curta'] ?? '');
 }
 
 /* Corta o valor de uma variavel no teto, em limite de palavra, com reticencia

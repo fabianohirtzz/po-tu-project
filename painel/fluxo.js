@@ -1079,13 +1079,48 @@ function poFluxoGaveta(card, cards, inicial) {
 }
 
 // O seletor de fluxo. Sao poucos fluxos e a cliente precisa alcancar todos.
-function poFluxoSeletor(fluxos, selecionado) {
+/* Abaixo dos fluxos, os roteiros (08/12/2026): cada um abre o texto de
+   apresentacao dele no WhatsApp. O valor leva o prefixo `rot:` para nunca
+   colidir com id de fluxo. Roteiro sem texto proprio avisa no proprio nome:
+   cadastrar roteiro e esquecer de vir aqui e o erro que isto previne. */
+function poFluxoSeletor(fluxos, selecionado, roteiros) {
   const l = Array.isArray(fluxos) ? fluxos.filter(function (f) { return f && f.id != null; }) : [];
   if (!l.length) return '';
+  const rs = Array.isArray(roteiros) ? roteiros.filter(function (r) { return r && r.id != null; }) : [];
+  const op = function (v, rot) {
+    return '<option value="' + esc(v) + '"' + (String(v) === String(selecionado) ? ' selected' : '') + '>' + esc(rot) + '</option>';
+  };
   return '<select id="fl-seletor" class="fl-seletor" aria-label="Fluxo">' + l.map(function (f) {
-    return '<option value="' + esc(f.id) + '"' + (String(f.id) === String(selecionado) ? ' selected' : '') + '>' +
-      esc(f.nome || '(sem nome)') + '</option>';
-  }).join('') + '</select>';
+    return op(f.id, f.nome || '(sem nome)');
+  }).join('') +
+  (rs.length ? '<optgroup label="Apresentação dos roteiros">' + rs.map(function (r) {
+    const falta = String(r.wa_apresentacao || '').trim() === '' ? ' (falta o texto)' : '';
+    return op('rot:' + r.id, (r.titulo || '(sem título)') + (r.ativo === false ? ' (oculto)' : '') + falta);
+  }).join('') + '</optgroup>' : '') +
+  '</select>';
+}
+
+/* 400 = o teto do {apresentacao} no lib/wa-fluxo.php. Valor e prefixo 'rot:'
+   escritos por extenso: o carregar deste arquivo nao pode executar nada (trava
+   do tests/test-fluxo-painel.mjs), entao nada de constante de topo. */
+
+/* O editor da apresentacao de um roteiro. Vazio = o robo usa a descricao curta
+   do site, que vai como placeholder para a cliente ver o que sairia. */
+function poApresTela(r) {
+  if (!r) return '<p class="fl-vazio">Roteiro não encontrado.</p>';
+  const v = String(r.wa_apresentacao || '');
+  return '<section class="fl-apres">' +
+    '<h3>' + esc(r.titulo || '') + '</h3>' +
+    '<p class="fl-apres__ajuda">É o texto que o robô manda logo depois de "Que bom que você se interessou pela nossa viagem ' +
+      esc(r.titulo || '') + '!", antes do PDF. Fica numa linha só no WhatsApp. ' +
+      'Se ficar vazio, o robô usa a descrição curta do roteiro (aparece em cinza abaixo).</p>' +
+    '<textarea id="fl-apres-texto" class="fl-campo" rows="6" maxlength="400" placeholder="' +
+      esc(String(r.descricao_curta || '').replace(/\s+/g, ' ').trim()) + '">' + esc(v) + '</textarea>' +
+    '<div class="fl-apres__pe"><span id="fl-apres-cont" class="fl-cont">' + v.length + ' de 400</span>' +
+      '<button type="button" class="btn btn-primary" id="fl-apres-salvar">Salvar</button></div>' +
+    '<p id="fl-apres-msg" class="fl-apres__msg" role="status"></p>' +
+    '<p class="fl-apres__ajuda">Vale assim que salvar, sem precisar publicar o fluxo.</p>' +
+  '</section>';
 }
 
 /* ============================================================
@@ -1233,15 +1268,64 @@ function poFluxoBarraAcao(acao) {
   return null;
 }
 
+/* Roteiros para o seletor: todos, inclusive os ocultos (o texto pode ficar
+   pronto antes de o roteiro ir ao ar). Leitura direta com a sessao do painel,
+   como o resto da tela; a RLS e quem libera. Falha = seletor so com os fluxos. */
+let PO_APRES_ROTEIROS = [];
+async function poApresCarrega() {
+  try {
+    const r = await sb.from('po_roteiros').select('id,titulo,ativo,descricao_curta,wa_apresentacao')
+      .order('ativo', { ascending: false }).order('ordem', { ascending: true });
+    if (!r.error && Array.isArray(r.data)) PO_APRES_ROTEIROS = r.data;
+  } catch (e) { console.warn('roteiros do seletor:', e); }
+}
+
+function poApresRender(box, id) {
+  const r = PO_APRES_ROTEIROS.find(function (x) { return String(x.id) === String(id); }) || null;
+  box.innerHTML = poFluxoSeletor(PO_FLUXOS, 'rot:' + id, PO_APRES_ROTEIROS) + poApresTela(r);
+  poFluxoLigaSeletor(box);
+  const ta = box.querySelector('#fl-apres-texto');
+  const ct = box.querySelector('#fl-apres-cont');
+  const bt = box.querySelector('#fl-apres-salvar');
+  const msg = box.querySelector('#fl-apres-msg');
+  if (!r || !ta || !bt) return;
+  ta.addEventListener('input', function () { if (ct) ct.textContent = ta.value.length + ' de 400'; if (msg) msg.textContent = ''; });
+  bt.onclick = async function () {
+    bt.disabled = true;
+    const v = ta.value.replace(/\s+/g, ' ').trim();
+    const res = await sb.from('po_roteiros').update({ wa_apresentacao: v === '' ? null : v }).eq('id', r.id).select('id,wa_apresentacao');
+    bt.disabled = false;
+    if (res.error || !res.data || !res.data.length) {
+      if (msg) msg.textContent = 'Não consegui salvar. Confira se ainda está logada e tente de novo.';
+      return;
+    }
+    r.wa_apresentacao = res.data[0].wa_apresentacao;
+    ta.value = r.wa_apresentacao || '';
+    if (typeof limpaCacheSite === 'function') await limpaCacheSite();   // o robo le o roteiro pelo cache de 10 min
+    poApresRender(box, r.id);
+    const m2 = box.querySelector('#fl-apres-msg');
+    if (m2) m2.textContent = 'Salvo. O robô já usa este texto.';
+  };
+}
+
+function poFluxoLigaSeletor(box) {
+  const s = box.querySelector('#fl-seletor');
+  if (s) s.onchange = function () { PO_FLUXO_SEL = s.value; PO_FLUXO_RES = ''; poFluxoRender(); };
+}
+
 function poFluxoRender() {
   const box = document.querySelector('#fluxo-lista');
   if (!box) return;
+  if (String(PO_FLUXO_SEL || '').indexOf('rot:') === 0) {
+    box.onclick = null;
+    return poApresRender(box, String(PO_FLUXO_SEL).slice('rot:'.length));
+  }
   const f = PO_FLUXOS.find(function (x) { return String(x.id) === String(PO_FLUXO_SEL); }) || PO_FLUXOS[0] || null;
   if (!f) { box.innerHTML = '<p class="fl-vazio">Nenhum fluxo encontrado.</p>'; return; }
   PO_FLUXO_SEL = f.id;
   /* As duas vistas saem no HTML; o CSS mostra a lista no celular e o canvas a
      partir de 980px (fluxo.css). Nao ha JavaScript lendo largura de tela. */
-  box.innerHTML = poFluxoSeletor(PO_FLUXOS, f.id) +
+  box.innerHTML = poFluxoSeletor(PO_FLUXOS, f.id, PO_APRES_ROTEIROS) +
     '<section id="fl-barra" class="fl-barra">' + poFluxoBarra(f, poFluxoConf(f.id), PO_FLUXOS) + '</section>' +
     '<div id="fl-resultado" class="fl-resultado" role="status">' + PO_FLUXO_RES + '</div>' +
     '<div class="fl-vista fl-vista--lista">' + poFluxoLista(f) + '</div>' +
@@ -1250,8 +1334,7 @@ function poFluxoRender() {
     '<aside id="fl-gaveta" class="fl-gaveta" hidden></aside>' +
     '<aside id="sim-painel" class="sim" hidden></aside>';
   PO_FLUXO_CARD = null;
-  const s = box.querySelector('#fl-seletor');
-  if (s) s.onchange = function () { PO_FLUXO_SEL = s.value; PO_FLUXO_RES = ''; poFluxoRender(); };
+  poFluxoLigaSeletor(box);
   box.onclick = poFluxoClique;
   /* A escala e aplicada DEPOIS do innerHTML, porque ela mede a area de
      rolagem, que so existe pintada. PO_FLUXO_ZOOM nulo = primeira pintura
@@ -1528,6 +1611,7 @@ async function poCarregaFluxo() {
   try {
     const j = await poFluxoPost('ler');
     PO_FLUXOS = Array.isArray(j.fluxos) ? j.fluxos : [];
+    await poApresCarrega();
     poFluxoRender();
   } catch (e) {
     if (box) box.innerHTML = '<p class="fl-aviso">' + esc(e.message) + '</p>';

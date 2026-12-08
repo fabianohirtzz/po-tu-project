@@ -36,7 +36,7 @@ const PURAS_NOMES = ['poFluxoTipos', 'poFluxoTipo', 'poFluxoOpcoes', 'poFluxoPre
                      'poFluxoRemoveOpcao', 'poFluxoOpcoesSem', 'poFluxoContagem', 'poFluxoOrfaos', 'poFluxoAvisoRemocao', 'poFluxoCardFinal',
                      'poFluxoZoomNum', 'poFluxoZoomEscada', 'poFluxoZoomPasso', 'poFluxoZoomAjuste', 'poFluxoZoomPalco', 'poFluxoZoomBarra',
                      'poAtalhoTipos', 'poAtalhoRotulo', 'poFluxoAtalhos', 'poFluxoTemAtalho', 'poFluxoAtalhosLimpos', 'poFluxoSecaoAtalhos',
-                     'poFluxoSemanal'];
+                     'poFluxoSemanal', 'poApresTela'];
 const F = new Function(ESC + PURAS_NOMES.map(pega).join('\n') +
   '; return {' + PURAS_NOMES.join(',') + '};')();
 
@@ -130,6 +130,23 @@ assert.ok(dois.includes('Boas-vindas e triagem') && dois.includes('Lista de espe
 assert.ok(/value="f2" selected/.test(dois), 'o escolhido vem marcado');
 assert.equal(conta(dois, 'selected'), 1, 'so um marcado');
 assert.equal(F.poFluxoSeletor([], null), '', 'sem fluxos, sem seletor');
+
+/* ---------- apresentacao por roteiro (08/12/2026) ---------- */
+const FL = [{ id: 'f1', nome: 'Boas-vindas e triagem' }];
+const ROTS = [{ id: 'r1', titulo: 'Grécia', ativo: true, wa_apresentacao: 'De 18/05...' },
+              { id: 'r2', titulo: 'Peru', ativo: false, wa_apresentacao: '  ' }];
+const comRot = F.poFluxoSeletor(FL, 'rot:r2', ROTS);
+assert.ok(comRot.includes('<optgroup label="Apresentação dos roteiros">'), 'os roteiros vem num grupo proprio');
+assert.ok(comRot.includes('value="rot:r1"') && comRot.includes('value="rot:r2" selected'), 'valor com prefixo rot: e selecao do roteiro');
+assert.ok(comRot.includes('>Grécia<') && comRot.includes('>Peru (oculto) (falta o texto)<'), 'oculto e sem texto avisam no nome: ' + comRot);
+assert.ok(!F.poFluxoSeletor(FL, 'f1').includes('optgroup'), 'sem roteiros, so os fluxos');
+const rotXss = F.poFluxoSeletor(FL, null, [{ id: XSS, titulo: XSS }]);
+assert.ok(!rotXss.includes('<script') && rotXss.includes(ESCAPADO), 'titulo e id de roteiro escapados');
+const tela = F.poApresTela({ id: 'r1', titulo: XSS, descricao_curta: XSS, wa_apresentacao: XSS });
+assert.ok(!tela.includes('<script'), 'editor nao deixa <script> passar');
+assert.ok(tela.includes('maxlength="400"'), 'editor limita no teto do {apresentacao}');
+assert.ok(F.poApresTela({ id: 'r', titulo: 'T', descricao_curta: 'Do' + String.fromCharCode(10) + ' site' }).includes('placeholder="Do site"'), 'descricao curta vira placeholder numa linha');
+assert.ok(/fl-vazio/.test(F.poApresTela(null)), 'roteiro sumido nao quebra a tela');
 
 /* m1: card sem titulo / opcao sem rotulo saem MARCADOS, nao como <h3> vazio */
 assert.ok(F.poFluxoCard({ id: 'a', tipo: 'texto' }).includes('(sem título)'), 'card sem titulo sai marcado');
@@ -581,7 +598,13 @@ assert.ok(/poFluxoPatch\(card, v\)/.test(corpoSalva) && /poFluxoBloqueio\(poFlux
 assert.ok(/if \(bloqueio\) throw new Error\(bloqueio\);/.test(corpoSalva), 'e o bloqueio (mais de 3 botoes) INTERROMPE o salvar');
 assert.ok(/!r\.data \|\| !r\.data\.length/.test(corpoSalva), 'RLS que nega (zero linhas) vira erro, nao "salvo"');
 assert.ok(!/\.(insert|upsert|delete)\(/.test(semComentario), 'o fluxo.js nunca insere, apaga nem faz upsert');
-assert.equal(conta(semComentario, '.update('), 1, 'um unico update em todo o fluxo.js');
+/* Dois updates, e so estes dois (08/12/2026): o do card (acima) e o da
+   apresentacao do roteiro, que grava UMA coluna e nada mais do roteiro. */
+assert.equal(conta(semComentario, '.update('), 2, 'so dois updates em todo o fluxo.js');
+assert.equal(conta(semComentario, ".from('po_roteiros').update({ wa_apresentacao: "), 1,
+  'o segundo grava so a wa_apresentacao do roteiro (nunca preco, data, ativo...)');
+assert.ok(/\.from\('po_roteiros'\)\.update\(\{ wa_apresentacao: v === '' \? null : v \}\)\.eq\('id', r\.id\)/.test(semComentario),
+  'objeto com a chave unica, na linha do roteiro aberto');
 
 /* o aviso de variavel desconhecida vem do ENDPOINT */
 assert.ok(/poFluxoPost\('conferir', \{ fluxo_id: f\.id \}\)/.test(semComentario), 'depois de salvar, confere pelo endpoint (modo=conferir)');

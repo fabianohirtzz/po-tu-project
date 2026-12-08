@@ -223,6 +223,15 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 >   roteiros à venda pela frase). Home no celular: menu colado no topo, sem subtítulo, sem WhatsApp
 >   flutuante, folga para o "Sobre", data numa linha (`style.css?v=24`). Painel: contador da descrição
 >   curta (160 caracteres = 4 linhas a 360px; avisa, não trava), servidor `app.js?v=38`.
+> - **Apresentação por roteiro (08/12, no ar, triagem versão 7):** coluna `po_roteiros.wa_apresentacao`
+>   (migration `2026-12-08-roteiro-wa-apresentacao.sql`, **rodada**), editada na aba Fluxo pelo seletor
+>   (grupo "Apresentação dos roteiros", valor `rot:<id>`; sem texto o nome avisa "(falta o texto)"). Vale
+>   ao salvar, sem publicar. O `{apresentacao}` usa ela e, vazia, a descrição curta (`wa_fluxo_apresentacao`),
+>   sempre numa linha. Os 7 textos da Laís gravados e conferidos por hash. Card 026 virou só
+>   "Que bom que você se interessou pela nossa viagem {roteiro}! {apresentacao}" (a frase do coordenador
+>   saiu: os textos já dizem o acompanhamento) e "A Laís assume" fala em "nossa equipe". **Cadastrou
+>   roteiro novo: escrever a apresentação dele na aba Fluxo.** O `fluxo.js` tem duas escritas, e só
+>   duas (card e `wa_apresentacao`), travadas no `test-fluxo-painel.mjs`.
 > - **PDFs comprimidos no mesmo nome** (Vietnã 25,8→5,8 MB, Grécia 25,1→7,4, Peru 17,1→4,0, Puglia
 >   13,7→4,2, Escandinávia 5,8→3,6). Originais em `~/.claude/projects/<projeto>/backups/pdf-originais-2026-12-07/`.
 >
