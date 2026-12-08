@@ -199,7 +199,7 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 
 ## Estado atual
 
-> ### ▲ AJUSTES DA REUNIÃO DE 07/12/2026 (ata + PDF da Laís): CÓDIGO NO AR E FLUXO PUBLICADO (triagem versão 5), ROBÔ AINDA DESLIGADO
+> ### ▲ AJUSTES DA REUNIÃO DE 07/12/2026 (ata + PDF da Laís): CÓDIGO NO AR E FLUXO PUBLICADO (triagem versão 7), ROBÔ RELIGADO EM 08/12
 >
 > - **Motor:** card com pausa (`config.atraso_min`, 1 a 240): a cadeia para ANTES dele, a conversa fica
 >   `estado = agendado` (`po_wa_conversas.agendado_at`, migration `2026-12-07-conversa-agendada.sql`,
@@ -235,7 +235,14 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 > - **PDFs comprimidos no mesmo nome** (Vietnã 25,8→5,8 MB, Grécia 25,1→7,4, Peru 17,1→4,0, Puglia
 >   13,7→4,2, Escandinávia 5,8→3,6). Originais em `~/.claude/projects/<projeto>/backups/pdf-originais-2026-12-07/`.
 >
-> ### ■ ROBÔ DESLIGADO EM 07/12/2026 (pedido do Fabiano, para ajustes)
+> ### ▶ ROBÔ RELIGADO EM 08/12/2026 (pedido do Fabiano)
+>
+> `POST /subscribed_apps` na WABA `374665579072339`; `GET` conferido mostra o app `4057725214358864`.
+> Triagem na versão 7, IA com Claude Haiku (texto/imagem) e Gemini (áudio/vídeo). Backup dos números de
+> teste (2 conversas, 68 mensagens, 2 fichas) em `po_bkp_teste_20261208` (RLS ligada, sem grant; apagar
+> quando não servir mais). A limpeza deles é SQL destrutivo: o MCP recusou, roda no SQL Editor.
+>
+> ### ■ (histórico) ROBÔ DESLIGADO EM 07/12/2026 (pedido do Fabiano, para ajustes)
 >
 > `DELETE /subscribed_apps` na WABA `374665579072339`; `GET` conferido devolve `data: []`. Fluxos seguem
 > `ativo = true` e o cron segue instalado (sem webhook não há o que responder). Religar = `POST` no mesmo
