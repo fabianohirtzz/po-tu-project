@@ -873,6 +873,47 @@ function wa_fluxo_interpreta($grafo, $card_id, $ev, $ctx) {
         $k = 'equipe';
     }
     if ($k === 'cortesia') return ['card' => null, 'ctx' => $ctx, 'motivo' => 'cortesia', 'saida' => 'cortesia'];
+
+    /* VIAGEM SEM DATA (08/12/2026). Caso real: audio "voces tem viagem pra
+       Turquia?" depois das boas-vindas foi para a equipe. A Turquia nao esta a
+       venda, e o fluxo TEM o card que oferece a lista de espera, mas so o
+       atalho de TEXTO chegava nele: audio nao tem texto, e no meio da conversa
+       o atalho de destino (que mora no card inicial) nem e lido. Duas regras:
+       1. Audio/video/imagem: a transcricao da IA passa pelos atalhos do
+          proprio card, como o texto passaria (roteiro, destino, encerrado).
+       2. Quando a IA so achou "equipe" ou "lista de viagens", a frase passa
+          pelos atalhos de DESTINO e ENCERRADO do card atual e do inicial: quem
+          pergunta por viagem sem data recebe a lista de espera, nao a Laís.
+          Escolha clara da IA (um botao, outra viagem) nunca e trocada. */
+    $frase = trim(wa_ia_texto($ev));
+    $falou = $frase !== '';
+    if (!$falou) $frase = trim((string) ($v['transcricao'] ?? ''));
+    if ($frase !== '') {
+        $at = null;
+        if (!$falou) {
+            $at = wa_fluxo_atalho($grafo, $card, $frase, $ctx);
+            if ($at !== null && $at['tipo'] === 'palavras') $at = null;
+        }
+        if ($at === null && in_array($k, ['equipe', 'roteiros'], true)) {
+            foreach (array_unique([$card_id, (string) ($grafo['inicial'] ?? '')]) as $cid) {
+                $c = $grafo['cards'][$cid] ?? null;
+                if (!is_array($c)) continue;
+                $c['config']['atalhos'] = array_values(array_filter(wa_atalhos_do_card($c), function ($a) {
+                    return in_array($a['tipo'], ['destino', 'encerrado'], true);
+                }));
+                $at = wa_fluxo_atalho($grafo, $c, $frase, $ctx);
+                if ($at !== null) break;
+            }
+        }
+        if ($at !== null) {
+            return ['card' => $at['card'], 'motivo' => 'ia', 'saida' => 'atalho_' . $at['tipo'],
+                    'ctx' => ['roteiro_slug' => $at['roteiro_slug'] ?? ($ctx['roteiro_slug'] ?? null),
+                              'destino_nome' => $at['destino_nome'] ?? ($ctx['destino_nome'] ?? null),
+                              'tentativas' => 0,
+                              'roteiros_enviados' => (array) ($ctx['roteiros_enviados'] ?? [])]];
+        }
+    }
+
     $novo = ['roteiro_slug' => $saidas[$k]['roteiro_slug'] ?? ($ctx['roteiro_slug'] ?? null),
              'destino_nome' => $ctx['destino_nome'] ?? null,
              'tentativas'   => 0,

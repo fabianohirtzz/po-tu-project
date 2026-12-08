@@ -250,6 +250,10 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 > 24h não recebe boas-vindas de novo** (`WA_RECENTE_SEG`). **"Prefiro outras datas" oferece a lista de espera**
 > (card 031 → 015; "Não, obrigado" → 029); o destino sai do título do roteiro quando a conversa não tem um.
 > Testes: `test-wa-ia-escolha.php`, `test-wa-fluxo-ia.php`, `test-wa-motor-ia.php`.
+> **Viagem sem data também pela IA (08/12, no ar):** áudio "tem viagem pra Turquia?" ia para a equipe, porque o atalho
+> de destino só lia TEXTO. Agora a transcrição passa pelos atalhos do card, e quando a IA só acha "equipe" ou "lista"
+> a frase passa pelos atalhos de destino/encerrado do card atual e do inicial (card 022, lista de espera). Escolha clara
+> da IA nunca é trocada; roteiro à venda nunca vira "sem data".
 >
 > ### ▶ ROBÔ RELIGADO EM 08/12/2026 (pedido do Fabiano)
 >

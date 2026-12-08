@@ -1024,10 +1024,13 @@ function wa_processar_evento($ev) {
             $saud = null;
             if (strpos($k, 'rot_') === 0) $saud = wa_saudacao_atalho($card_ini, 'roteiro');
             elseif (strpos($k, 'at_') === 0) $saud = wa_saudacao_atalho($card_ini, null, (int) substr($k, 3));
+            // atalho lido na fala/transcricao (viagem sem data, encerrada, roteiro)
+            elseif (strpos($k, 'atalho_') === 0) $saud = wa_saudacao_atalho($card_ini, substr($k, 7));
             elseif ($recente) $saud = '';
             if ($saud !== null) {
                 $at = ['card' => $ia['card'], 'tipo' => 'ia', 'saudacao' => $saud,
-                       'roteiro_slug' => $ia['ctx']['roteiro_slug'] ?? null, 'destino_nome' => null];
+                       'roteiro_slug' => $ia['ctx']['roteiro_slug'] ?? null,
+                       'destino_nome' => $ia['ctx']['destino_nome'] ?? null];
             }
         }
     }

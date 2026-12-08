@@ -17,7 +17,7 @@ $PEDIDOS = [];      // o que o fluxo perguntou a IA
 $VEREDITO = null;   // o que a IA devolve
 wa_fluxo_set_deps([
     'roteiros' => function () use ($ROTEIROS) { return $ROTEIROS; },
-    'destinos' => function () { return [['nome' => 'Itália', 'palavras' => 'italia, italiano'], ['nome' => 'Grécia', 'palavras' => 'grecia']]; },
+    'destinos' => function () { return [['nome' => 'Itália', 'palavras' => 'italia, italiano'], ['nome' => 'Grécia', 'palavras' => 'grecia'], ['nome' => 'Turquia', 'palavras' => 'turquia']]; },
     'ia_escolhe' => function ($ev, $pergunta, $saidas, $contexto) {
         $GLOBALS['PEDIDOS'][] = compact('ev', 'pergunta', 'saidas', 'contexto');
         return $GLOBALS['VEREDITO'];
@@ -29,7 +29,8 @@ function ev($texto, $tipo = 'text') { return ['tipo' => 'mensagem', 'tipo_msg' =
 $g = ['inicial' => 'ini', 'humano' => 'equipe', 'cards' => [
     'ini'    => ['tipo' => 'botoes', 'titulo' => 'Boas-vindas', 'texto' => 'Como podemos ajudar?',
                  'opcoes' => [['id' => 'b_roteiro', 'rotulo' => 'Conhecer as viagens', 'destino' => 'lista']],
-                 'config' => ['atalhos' => [['tipo' => 'roteiro', 'destino' => 'apres', 'palavras' => [], 'saudacao' => 'Olá!']]],
+                 'config' => ['atalhos' => [['tipo' => 'roteiro', 'destino' => 'apres', 'palavras' => [], 'saudacao' => 'Olá!'],
+                                             ['tipo' => 'destino', 'destino' => 'semdata', 'palavras' => [], 'saudacao' => 'Olá! Deixe eu ver.']]],
                  'fallback' => 'outra'],
     'lista'  => ['tipo' => 'roteiros', 'titulo' => 'Qual viagem?', 'texto' => 'Qual viagem?', 'proximo' => 'apres', 'fallback' => 'outra'],
     'apres'  => ['tipo' => 'texto', 'titulo' => 'Apresentação', 'texto' => 'A viagem {roteiro}.', 'proximo' => 'qualif'],
@@ -49,6 +50,8 @@ $g = ['inicial' => 'ini', 'humano' => 'equipe', 'cards' => [
                  'opcoes' => [['id' => 'e_sim', 'rotulo' => 'Sim, quero', 'destino' => 'aval']]],
     'naoli'  => ['tipo' => 'fim', 'titulo' => 'Ainda não leu', 'texto' => 'Sem problema!'],
     'equipe' => ['tipo' => 'humano', 'titulo' => 'Atendimento humano', 'texto' => 'Vou encaminhar para a Laís.'],
+    'semdata' => ['tipo' => 'botoes', 'titulo' => 'Sem data', 'texto' => 'Ainda não temos data para {destino}.',
+                  'opcoes' => [['id' => 'sd_sim', 'rotulo' => 'Sim, quero', 'destino' => 'aval']]],
 ]];
 $ctx = ['roteiro_slug' => 'norte', 'destino_nome' => null, 'tentativas' => 0, 'roteiros_enviados' => []];
 
@@ -126,6 +129,30 @@ ok($r['card'] === 'repete' && $r['motivo'] === 'fallback', 'IA fora: fallback de
 ia('op_d_aval');
 $r = wa_fluxo_proximo_ia($g, 'qualif', '', $ctx, '', ['tipo_msg' => 'audio', 'texto' => '', 'media_id' => 'M']);
 ok($r['card'] === 'aval', 'audio interpretado');
+
+/* ---------- viagem SEM DATA no meio da conversa ou por audio (08/12/2026) ----------
+   Caso real: audio "voces tem viagem pra Turquia?" depois das boas-vindas foi
+   para a equipe. A Turquia nao esta a venda; o fluxo tem o card "sem data"
+   (lista de espera), mas so o atalho de TEXTO do card inicial chegava nele. */
+function ia_t($saida, $transcricao) { ia($saida); $GLOBALS['VEREDITO']['transcricao'] = $transcricao; }
+$audio = ['tipo_msg' => 'audio', 'texto' => '', 'media_id' => 'M'];
+ia_t('equipe', 'voces tem viagem para a Turquia?');
+$r = wa_fluxo_proximo_ia($g, 'ini', '', ['roteiro_slug' => null, 'tentativas' => 0], '', $audio);
+ok($r['card'] === 'semdata' && $r['ctx']['destino_nome'] === 'Turquia', 'audio pedindo destino sem data: card sem data (veio: ' . json_encode($r) . ')');
+ia_t('equipe', 'quero saber da viagem da grecia');
+$r = wa_fluxo_proximo_ia($g, 'ini', '', ['roteiro_slug' => null, 'tentativas' => 0], '', $audio);
+ok($r['card'] === 'apres' && $r['ctx']['roteiro_slug'] === 'grecia', 'audio nomeando roteiro a venda: o atalho de roteiro vale para a transcricao');
+ia('equipe');
+$r = wa_fluxo_interpreta($g, 'qualif', ev('e pra Turquia, voces tem alguma viagem?'), $ctx);
+ok($r['card'] === 'semdata' && $r['ctx']['destino_nome'] === 'Turquia', 'no meio da conversa, destino sem data vai para a lista de espera, nao para a equipe');
+ia('roteiros');
+ok(wa_fluxo_interpreta($g, 'qualif', ev('tem alguma pra turquia?'), $ctx)['card'] === 'semdata', 'idem quando a IA apontou a lista de viagens');
+ia('equipe');
+ok(wa_fluxo_interpreta($g, 'qualif', ev('qual o valor do quarto individual?'), $ctx)['card'] === 'equipe', 'sem destino na frase: equipe, como antes');
+ia('op_d_sim');
+ok(wa_fluxo_interpreta($g, 'qualif', ev('ja fui pra Turquia com voces, quero reservar essa'), $ctx)['card'] === 'serve', 'escolha clara da IA nao e trocada pelo destino citado');
+ia('equipe');
+ok(wa_fluxo_interpreta($g, 'qualif', ev('e a grecia tem data?'), $ctx)['card'] === 'equipe', 'roteiro a venda nunca vira "sem data"');
 
 /* ---------- destino a partir do roteiro (lista de espera de quem quer outras datas) ---------- */
 $ENV = [];
