@@ -35,6 +35,9 @@ function wa_config() {
         // Gemini: a IA que classifica o primeiro contato (lib/wa-ia.php). Vazia,
         // a IA nao e chamada e o robo segue so a regra de palavras.
         'GEMINI_API_KEY'       => '',
+        // Claude Haiku: classifica texto e imagem do primeiro contato. Vazia, tudo
+        // segue no Gemini. Audio e video ficam sempre no Gemini.
+        'ANTHROPIC_API_KEY'    => '',
     ];
     $out = po_config();
     foreach ($defaults as $k => $v) {

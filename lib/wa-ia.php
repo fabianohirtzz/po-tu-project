@@ -2,7 +2,8 @@
 /* ============================================================
    IA que so CLASSIFICA o primeiro contato (27/11/2026).
 
-   Pergunta uma coisa ao Gemini: a primeira mensagem deste numero desconhecido
+   Pergunta uma coisa a IA (Claude Haiku para texto e imagem, Gemini para
+   audio e video, desde 08/12/2026): a primeira mensagem deste numero desconhecido
    e de alguem pedindo informacao sobre viagem? A IA NUNCA responde ao cliente,
    nunca escreve no banco e nunca decide sozinha: devolve um veredito e o motor
    (wa_parece_lead) decide. Qualquer falha devolve null, e o motor segue a
@@ -31,6 +32,14 @@ const WA_IA_CONFIANCA = 0.8;
    e um audio de 2 minutos tem ~200 KB. Video grande fica com a Lais. */
 const WA_IA_MIDIA_MAX = 8 * 1024 * 1024;
 const WA_IA_MIDIAS    = ['audio', 'video', 'image'];
+
+/* Claude Haiku para texto e imagem (07/12/2026). Imagem so nos formatos que a
+   Messages API aceita; outro formato nao vai ao Claude e cai no Gemini, como
+   qualquer falha do Claude. */
+const WA_IA_CLAUDE_MODELO  = 'claude-haiku-5-5';
+const WA_IA_CLAUDE_VERSAO  = '2026-10-21';
+const WA_IA_CLAUDE_TIPOS   = ['text', 'image'];
+const WA_IA_CLAUDE_IMAGENS = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
 const WA_IA_INSTRUCAO = 'Você classifica a PRIMEIRA mensagem que um número desconhecido mandou para o WhatsApp da Pereira Oliveira Turismo, uma agência de viagens em grupo de Florianópolis. A mensagem pode ser texto, áudio, imagem ou vídeo.
 
@@ -84,22 +93,57 @@ function wa_ia_baixa_midia($media_id, $token) {
     return ['mime' => $mime, 'dados' => $b['body']];
 }
 
-/* ['lead' => bool, 'confianca' => float, 'motivo' => string] ou null. */
+/* ['lead' => bool, 'confianca' => float, 'motivo' => string, 'transcricao' => string] ou null.
+
+   Quem classifica (reuniao de 07/12/2026): TEXTO e IMAGEM vao ao Claude Haiku
+   (chave ANTHROPIC_API_KEY); AUDIO e VIDEO seguem no Gemini, o unico dos dois
+   que ouve audio. Sem a chave da Anthropic, ou com o Claude fora, texto e
+   imagem caem no Gemini como antes: a IA nunca fica pior do que era. */
 function wa_ia_lead($ev, $cfg = null) {
     $cfg = $cfg ?? wa_config();
-    $chave = (string) ($cfg['GEMINI_API_KEY'] ?? '');
-    if ($chave === '') return null;
-
     $tipo = (string) ($ev['tipo_msg'] ?? 'text');
     $texto = trim((string) ($ev['texto'] ?? '') . ' ' . (string) ($ev['legenda'] ?? ''));
-    $parts = [['text' => 'Tipo da mensagem: ' . $tipo . '. Texto: ' . ($texto === '' ? '(nenhum)' : $texto)]];
+    $claude = (string) ($cfg['ANTHROPIC_API_KEY'] ?? '');
+    $gemini = (string) ($cfg['GEMINI_API_KEY'] ?? '');
+    $pro_claude = $claude !== '' && in_array($tipo, WA_IA_CLAUDE_TIPOS, true);
+    if (!$pro_claude && $gemini === '') return null;
 
+    $midia = null;
     if (in_array($tipo, WA_IA_MIDIAS, true)) {
         $midia = wa_ia_baixa_midia((string) ($ev['media_id'] ?? ''), (string) ($cfg['WA_TOKEN'] ?? ''));
         if (!$midia) return null;
-        $parts[] = ['inlineData' => ['mimeType' => $midia['mime'], 'data' => base64_encode($midia['dados'])]];
     }
+    $quem = 'gemini';
+    $v = null;
+    if ($pro_claude) {
+        $quem = 'claude';
+        $v = wa_ia_claude($tipo, $texto, $midia, $claude);
+        if ($v === null && $gemini !== '') { $quem = 'gemini'; $v = wa_ia_gemini($tipo, $texto, $midia, $gemini); }
+    } else {
+        $v = wa_ia_gemini($tipo, $texto, $midia, $gemini);
+    }
+    $out = wa_ia_veredito($v);
+    if ($out === null) return null;
+    // Sem o conteudo da mensagem no log: so o veredito, para auditar a regua.
+    error_log('wa_ia_lead: ' . $quem . ' ' . $tipo . ' lead=' . ($out['lead'] ? 'sim' : 'nao') . ' conf=' . $out['confianca'] . ' | ' . $out['motivo']);
+    return $out;
+}
 
+/* O JSON devolvido por qualquer dos dois, conferido campo a campo. */
+function wa_ia_veredito($v) {
+    if (!is_array($v) || !is_bool($v['lead'] ?? null) || !is_numeric($v['confianca'] ?? null)) return null;
+    return ['lead' => $v['lead'], 'confianca' => (float) $v['confianca'], 'motivo' => (string) ($v['motivo'] ?? ''),
+            'transcricao' => mb_substr(trim((string) ($v['transcricao'] ?? '')), 0, 300)];
+}
+
+function wa_ia_pergunta($tipo, $texto) {
+    return 'Tipo da mensagem: ' . $tipo . '. Texto: ' . ($texto === '' ? '(nenhum)' : $texto);
+}
+
+/* Gemini: array decodificado ou null. */
+function wa_ia_gemini($tipo, $texto, $midia, $chave) {
+    $parts = [['text' => wa_ia_pergunta($tipo, $texto)]];
+    if ($midia) $parts[] = ['inlineData' => ['mimeType' => $midia['mime'], 'data' => base64_encode($midia['dados'])]];
     $corpo = [
         'systemInstruction' => ['parts' => [['text' => WA_IA_INSTRUCAO]]],
         'contents'          => [['parts' => $parts]],
@@ -123,13 +167,47 @@ function wa_ia_lead($ev, $cfg = null) {
         return null;
     }
     $j = json_decode($r['body'], true);
-    $v = json_decode((string) ($j['candidates'][0]['content']['parts'][0]['text'] ?? ''), true);
-    if (!is_array($v) || !is_bool($v['lead'] ?? null) || !is_numeric($v['confianca'] ?? null)) return null;
-    $out = ['lead' => $v['lead'], 'confianca' => (float) $v['confianca'], 'motivo' => (string) ($v['motivo'] ?? ''),
-            'transcricao' => mb_substr(trim((string) ($v['transcricao'] ?? '')), 0, 300)];
-    // Sem o conteudo da mensagem no log: so o veredito, para auditar a regua.
-    error_log('wa_ia_lead: ' . $tipo . ' lead=' . ($out['lead'] ? 'sim' : 'nao') . ' conf=' . $out['confianca'] . ' | ' . $out['motivo']);
-    return $out;
+    return json_decode((string) ($j['candidates'][0]['content']['parts'][0]['text'] ?? ''), true);
+}
+
+/* Claude (Messages API por HTTP, como o Gemini: o projeto nao tem Composer no
+   cPanel). Raciocinio desligado: e uma classificacao de uma linha, e pensar
+   so somaria tempo e custo. Sem `temperature`: o Haiku 5.5 recusa parametro
+   de amostragem. A saida vem presa ao esquema (output_config.format). */
+function wa_ia_claude($tipo, $texto, $midia, $chave) {
+    $conteudo = [];
+    if ($midia) {
+        if (!in_array($midia['mime'], WA_IA_CLAUDE_IMAGENS, true)) return null;
+        $conteudo[] = ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $midia['mime'], 'data' => base64_encode($midia['dados'])]];
+    }
+    $conteudo[] = ['type' => 'text', 'text' => wa_ia_pergunta($tipo, $texto)];
+    $corpo = [
+        'model'         => WA_IA_CLAUDE_MODELO,
+        'max_tokens'    => 400,
+        'thinking'      => ['type' => 'disabled'],
+        'system'        => WA_IA_INSTRUCAO,
+        'messages'      => [['role' => 'user', 'content' => $conteudo]],
+        'output_config' => ['format' => ['type' => 'json_schema', 'schema' => [
+            'type' => 'object',
+            'properties' => ['lead' => ['type' => 'boolean'], 'confianca' => ['type' => 'number'],
+                             'motivo' => ['type' => 'string'], 'transcricao' => ['type' => 'string']],
+            'required' => ['lead', 'confianca', 'motivo', 'transcricao'],
+            'additionalProperties' => false,
+        ]]],
+    ];
+    $r = wa_ia_http('POST', 'https://api.anthropic.com/v1/messages',
+        ['Content-Type: application/json', 'x-api-key: ' . $chave, 'anthropic-version: ' . WA_IA_CLAUDE_VERSAO],
+        json_encode($corpo, JSON_UNESCAPED_UNICODE), 15);
+    if (!$r || $r['status'] !== 200) {
+        error_log('wa_ia_lead: Claude ' . ($r ? $r['status'] : 'sem rede'));
+        return null;
+    }
+    $j = json_decode($r['body'], true);
+    if (($j['stop_reason'] ?? '') !== 'end_turn') return null;   // refusal, max_tokens: sem veredito
+    foreach ((array) ($j['content'] ?? []) as $b) {
+        if (($b['type'] ?? '') === 'text') return json_decode((string) ($b['text'] ?? ''), true);
+    }
+    return null;
 }
 
 /* A regua: true so com lead confiante, false para o resto, null sem veredito. */

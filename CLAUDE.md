@@ -285,6 +285,12 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 >   ou reação também. O erro aceito: lead que escreve só "oi" cai com a Laís.
 >   A agenda foi atualizada com o .vcf de 26/11 (2.778 contatos; leitor precisa de
 >   `pcre.backtrack_limit` alto por causa das fotos embutidas).
+> - **IA: TEXTO E IMAGEM NO CLAUDE HAIKU desde 08/12** (`claude-haiku-5-5`, chave
+>   `ANTHROPIC_API_KEY` no `config.local.php`, por ora na conta do Fabiano; trocar pela conta da
+>   Laís é só trocar essa linha). Áudio e vídeo seguem no Gemini (o Claude não ouve). Claude fora,
+>   recusa ou imagem em formato que ele não lê (HEIC) cai no Gemini; sem nenhuma chave, regra de
+>   palavras. O `error_log` diz `claude` ou `gemini` em cada veredito. Medido no servidor: ~2 s.
+>   `tests/test-wa-ia-claude.php`. O texto abaixo descreve o resto, que não mudou.
 > - **IA como segunda opinião no primeiro contato (27/11, `lib/wa-ia.php`).** O Gemini
 >   (`gemini-flash-lite-latest`, chave `GEMINI_API_KEY` do projeto pago) só CLASSIFICA, nunca
 >   responde. É chamado só em número desconhecido sem ficha, em dois casos: **mídia** (áudio,
