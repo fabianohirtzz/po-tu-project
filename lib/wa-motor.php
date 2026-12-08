@@ -518,6 +518,28 @@ function wa_parece_lead($ev, $destinos, $roteiros, $ia = null) {
     return $aceita === null ? $fraco : $aceita;
 }
 
+/* Janela da conversa "recente" (08/12/2026): sem boas-vindas de novo, e a
+   viagem de antes vale como contexto para a IA. */
+const WA_RECENTE_SEG = 86400;
+
+/* O contexto de roteamento a partir da conversa gravada. Um lugar so: a
+   retomada do card e a pausa (agendado) leem a mesma coisa. */
+function wa_ctx_da_conversa($conv) {
+    $ctx = ['roteiro_slug' => $conv['roteiro_slug'] ?? null, 'tentativas' => (int) ($conv['tentativas'] ?? 0),
+            'destino_nome' => $conv['destino_nome'] ?? null,
+            'roteiros_enviados' => is_array($conv['roteiros_enviados'] ?? null) ? $conv['roteiros_enviados'] : []];
+    return $ctx;
+}
+
+/* A saudacao de um atalho do card inicial: o primeiro do tipo, ou o de indice
+   $i. Vazia quando nao ha. */
+function wa_saudacao_atalho($card, $tipo, $i = null) {
+    foreach (wa_atalhos_do_card($card) as $k => $a) {
+        if ($i !== null ? $k === $i : $a['tipo'] === $tipo) return (string) $a['saudacao'];
+    }
+    return '';
+}
+
 function wa_processar_evento($ev) {
     $wa_id = $ev['wa_id'];
     $texto = (string) ($ev['texto'] ?? '');
@@ -607,6 +629,12 @@ function wa_processar_evento($ev) {
 
     /* ----- mensagem do cliente ----- */
     $conv = wa_conversa($wa_id);
+    /* Conversa com o robo nas ultimas 24h (08/12/2026): quem volta a escrever
+       logo depois de a conversa terminar nao recebe as boas-vindas de novo, e
+       a IA le a mensagem dele com a viagem de antes no contexto. Lido AQUI,
+       antes de qualquer escrita deste evento mexer no updated_at. */
+    $recente = $conv && !empty($conv['updated_at'])
+        && strtotime((string) $conv['updated_at']) > time() - WA_RECENTE_SEG;
 
     // Conversa entregue a humana nunca volta para o robo.
     if (($conv['estado'] ?? '') === 'humano') return 'silenciado';
@@ -638,9 +666,30 @@ function wa_processar_evento($ev) {
        pessoa puxando conversa com o material na mao: vai para a equipe, que e
        quem responde duvida. O robo perguntar "voce chegou a ver o material?"
        depois de ela ja ter falado dele seria pior que nao perguntar. */
+    /* Desde 08/12/2026 a mensagem da pausa e INTERPRETADA como resposta a
+       pergunta que ainda ia sair (teste do Fabiano: "gostei, como funciona
+       para reservar?" ficou sem resposta nenhuma). A IA escolhe a saida
+       daquele card: quem quer reservar segue o "Posso nessa data", quem quer
+       outras datas segue o dele, pergunta vai para a equipe. A pergunta
+       agendada nunca sai (a pessoa ja respondeu). Sem IA, ou sem saida, a
+       conversa vai para o card humano do fluxo, que AVISA o cliente. */
     if (($conv['estado'] ?? '') === 'agendado') {
         if (in_array($ev['tipo_msg'] ?? '', ['reaction', 'sticker'], true) || wa_so_agradece($texto)) {
             return 'agendado_cortesia';
+        }
+        $versao_id = (string) ($conv['fluxo_versao_id'] ?? '');
+        $grafo = $versao_id !== '' ? wa_fluxo_grafo($versao_id) : null;
+        $atual = (string) ($conv['card_atual'] ?? '');
+        if (is_array($grafo) && isset($grafo['cards'][$atual])) {
+            $ctx = wa_ctx_da_conversa($conv);
+            $ia = wa_fluxo_interpreta($grafo, $atual, $ev, $ctx);
+            if ($ia !== null && $ia['motivo'] === 'cortesia') return 'agendado_cortesia';
+            $dest = $ia !== null ? $ia['card'] : ($grafo['humano'] ?? null);
+            if (is_string($dest) && isset($grafo['cards'][$dest])) {
+                wa_conversa_set($wa_id, ['agendado_at' => null]);
+                wa_fluxo_percorre($wa_id, $nome, $grafo, $versao_id, $dest, $ia !== null ? $ia['ctx'] : $ctx, false);
+                return $ia !== null ? 'agendado_ia' : 'agendado_humano';
+            }
         }
         wa_entrega_humana($wa_id, 'O cliente escreveu depois de receber o roteiro, antes da pergunta automática. A conversa fica com a equipe.');
         return 'agendado_humano';
@@ -822,9 +871,7 @@ function wa_processar_evento($ev) {
            `marca` com `+destino` - e o lembrete do cron - o leem no passo
            seguinte. Sem ele no contexto, a espera nao seria anotada e o
            lembrete sairia "ainda quer saber da ?". */
-        $ctx = ['roteiro_slug' => $conv['roteiro_slug'] ?? null, 'tentativas' => (int) ($conv['tentativas'] ?? 0),
-                'destino_nome' => $conv['destino_nome'] ?? null,
-                'roteiros_enviados' => is_array($conv['roteiros_enviados'] ?? null) ? $conv['roteiros_enviados'] : []];
+        $ctx = wa_ctx_da_conversa($conv);
         /* Retomada: o card_atual ainda nao foi entregue (cadeia interrompida)
            ou nao e de um tipo que espera. Roteia-lo pularia o card que falhou,
            e o cliente nunca receberia a pergunta. A mensagem dele nao decide
@@ -842,7 +889,11 @@ function wa_processar_evento($ev) {
         $digita   = ($grafo['cards'][$atual]['tipo'] ?? '') === 'roteiros';
         $clique   = in_array($ev['tipo_msg'] ?? '', ['list_reply', 'button_reply', 'button'], true);
         $resposta = ($clique || $digita) ? $texto : '';
-        $p = wa_fluxo_proximo($grafo, $atual, $resposta, $ctx, $texto);
+        /* A IA le o que foi digitado ou falado (08/12/2026); clique, numero e
+           nome de roteiro seguem deterministicos dentro do roteador. */
+        $p = wa_fluxo_proximo_ia($grafo, $atual, $resposta, $ctx, $texto, $ev);
+        // So agradeceu: nada muda, a pergunta continua valendo.
+        if (($p['motivo'] ?? '') === 'cortesia') return 'cortesia';
         /* Clique num botao de mensagem ANTERIOR (segundo teste real, 25/11/2026):
            com duas boas-vindas na tela, o segundo toque em "Conhecer as
            viagens" chegava com a conversa ja na lista e caia no "nao
@@ -954,6 +1005,32 @@ function wa_processar_evento($ev) {
     if ($at === null && $slug !== null) {
         $at = wa_fluxo_atalho_slug($grafo, $grafo['cards'][$inicial], $slug);
     }
+    /* IA NA PORTA (08/12/2026): a frase nao casou nome de viagem nem palavra,
+       entao a IA le o que a pessoa quer entre as saidas do card inicial. Para
+       quem chega pela primeira vez, so vale pedir uma viagem especifica ou um
+       atalho de palavras (cada um com a sua saudacao): o resto recebe as
+       boas-vindas e o menu, como sempre. Para quem falou com o robo nas
+       ultimas 24h vale qualquer saida, sem saudacao, com a viagem de antes no
+       contexto ("gostei, como reservo?" vai para a equipe, nao para o menu). */
+    if ($at === null) {
+        $ctx_ia = $ctx_novo;
+        if ($recente && !empty($conv['roteiro_slug'])) $ctx_ia['roteiro_slug'] = $conv['roteiro_slug'];
+        $ia = wa_fluxo_interpreta($grafo, $inicial, $ev, $ctx_ia);
+        if ($ia !== null && $ia['motivo'] === 'cortesia') {
+            if ($recente) return 'agradeceu';
+        } elseif ($ia !== null) {
+            $k = (string) $ia['saida'];
+            $card_ini = $grafo['cards'][$inicial];
+            $saud = null;
+            if (strpos($k, 'rot_') === 0) $saud = wa_saudacao_atalho($card_ini, 'roteiro');
+            elseif (strpos($k, 'at_') === 0) $saud = wa_saudacao_atalho($card_ini, null, (int) substr($k, 3));
+            elseif ($recente) $saud = '';
+            if ($saud !== null) {
+                $at = ['card' => $ia['card'], 'tipo' => 'ia', 'saudacao' => $saud,
+                       'roteiro_slug' => $ia['ctx']['roteiro_slug'] ?? null, 'destino_nome' => null];
+            }
+        }
+    }
     if ($at !== null) {
         $saud = trim((string) $at['saudacao']);
         /* Lead de ANUNCIO nao recebe a saudacao do atalho (reuniao de
@@ -961,6 +1038,8 @@ function wa_processar_evento($ev) {
            campanha, e duas boas-vindas seguidas soam como robo. Ele vai direto
            a apresentacao do roteiro. */
         if ($de_anuncio) $saud = '';
+        // Falou com o robo nas ultimas 24h: as boas-vindas ja foram dadas.
+        if ($recente) $saud = '';
         if ($saud !== '') {
             $envio = wa_call('send_text', $wa_id, $saud);
             wa_registra_saida($wa_id, $envio, 'text', $saud);

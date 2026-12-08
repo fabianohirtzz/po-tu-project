@@ -26,6 +26,7 @@ require_once __DIR__ . '/wa-send.php';
 require_once __DIR__ . '/wa-roteiro.php';   // wa_normaliza / wa_mesma_palavra, para a porta `palavra`
 require_once __DIR__ . '/wa-destinos.php';  // wa_destino_unico, para o atalho `destino`
 require_once __DIR__ . '/wa-espera.php';    // wa_espera_anota, para o `marca` com +destino
+require_once __DIR__ . '/wa-ia.php';        // wa_ia_escolhe: a IA que aponta a saida do card (08/12/2026)
 
 /* ---------- dependencias injetaveis ----------
    Usa o MESMO repositorio de dependencias do motor ($GLOBALS['WA_DEPS']).
@@ -50,6 +51,7 @@ function wa_fl_dep($nome) {
         'send_list'    => 'wa_send_list',
         'send_doc'     => 'wa_send_document',
         'pausa'        => 'wa_fl_pausa',
+        'ia_escolhe'   => 'wa_ia_escolhe',
     ];
     return $padrao[$nome];
 }
@@ -755,6 +757,140 @@ function wa_fluxo_proximo($grafo, $card_id, $resposta, $ctx, $texto_cru = '') {
         return ['card' => $humano, 'ctx' => $ctx, 'motivo' => 'socorro'];
     }
     return ['card' => null, 'ctx' => $ctx, 'motivo' => 'invalido'];
+}
+
+/* ---------- a IA aponta a saida (08/12/2026) ----------
+   Pedido do Fabiano e da Lais depois do teste de 08/12: "gostei, como funciona
+   para reservar o passeio?" chegou depois do PDF e o robo nao respondeu (foi
+   calado para a equipe). O robo passa a INTERPRETAR toda mensagem enquanto
+   conduz a conversa: a IA escolhe uma das saidas que o fluxo ja tem naquele
+   ponto, e quem responde ao cliente continua sendo o card da Lais.
+
+   O que continua deterministico, sem perguntar a IA: o clique num botao, o
+   numero ou o nome do roteiro na lista, e os atalhos de roteiro, destino e
+   encerrado (casam nome de viagem, que e fato, nao palpite). O que a IA
+   substitui: o palpite de palavra-chave, o sim/nao digitado e o fallback.
+   IA fora do ar (ou sem chave) devolve null, e vale a regra de antes.
+
+   Abaixo de WA_FLUXO_IA_CONFIANCA, ou "nenhuma", a conversa vai para a equipe
+   (o card humano do fluxo, que AVISA o cliente): o robo nunca mais fica
+   calado sem dizer nada. */
+const WA_FLUXO_IA_CONFIANCA = 0.6;
+
+function wa_fluxo_chave_ia($id) {
+    return preg_replace('/[^a-z0-9_]/', '_', strtolower((string) $id));
+}
+
+/* As saidas que a IA pode escolher no card: chave => ['descricao', 'card',
+   e 'roteiro_slug' quando a saida troca de viagem]. Pura: o catalogo a venda
+   entra por parametro. */
+function wa_fluxo_saidas_ia($grafo, $card_id, $ctx, $venda) {
+    $card = $grafo['cards'][$card_id] ?? null;
+    if (!is_array($card)) return [];
+    $existe = function ($id) use ($grafo) { return is_string($id) && $id !== '' && isset($grafo['cards'][$id]); };
+    $titulo = function ($id) use ($grafo) { return trim((string) ($grafo['cards'][$id]['titulo'] ?? '')); };
+    $tipo = (string) ($card['tipo'] ?? '');
+    $out = [];
+
+    if ($tipo === 'botoes') {
+        foreach ((array) ($card['opcoes'] ?? []) as $o) {
+            $d = $o['destino'] ?? null;
+            if (!$existe($d) || (string) ($o['id'] ?? '') === '') continue;
+            $desc = 'Botão "' . trim((string) ($o['rotulo'] ?? '')) . '"';
+            /* `opcao_nao` (07/12/2026): a cliente marcou qual botao vale o "nao"
+               digitado. A pergunta da qualificacao junta duas ("conferiu o
+               roteiro?" e "as datas servem?"), e sem isto um "nao" seco foi
+               lido pela IA como "ainda nao li" (sonda de 08/12). */
+            if ((string) $o['id'] === (string) ($card['config']['opcao_nao'] ?? '')) $desc .= ' (vale também para um "não" simples)';
+            $out['op_' . wa_fluxo_chave_ia($o['id'])] = ['descricao' => $desc, 'card' => $d];
+        }
+    }
+    foreach (wa_atalhos_do_card($card) as $i => $a) {
+        if ($a['tipo'] !== 'palavras' || !$a['palavras'] || !$existe($a['destino'])) continue;
+        $out['at_' . $i] = ['descricao' => 'Diz algo como: ' . implode(', ', $a['palavras']) . ' (segue para "' . $titulo($a['destino']) . '")',
+                            'card' => $a['destino']];
+    }
+
+    $lista = null;
+    foreach ($grafo['cards'] as $id => $c) {
+        if (($c['tipo'] ?? '') === 'roteiros') { $lista = (string) $id; break; }
+    }
+    if ($lista !== null && $lista !== (string) $card_id) {
+        $out['roteiros'] = ['descricao' => 'Quer ver outras viagens ou a lista de roteiros', 'card' => $lista];
+    }
+
+    /* Pedir UMA viagem: na lista, segue o proximo dela; fora, a porta do
+       atalho de roteiro do card inicial (apresentacao, PDF, pergunta). A
+       viagem da conversa fica de fora: "gostei do Norte Italiano" e interesse
+       nela, nao pedido do PDF de novo. */
+    $dest_rot = null;
+    if ($tipo === 'roteiros') {
+        $dest_rot = $card['proximo'] ?? null;
+    } else {
+        foreach (wa_atalhos_do_card($grafo['cards'][$grafo['inicial'] ?? ''] ?? null) as $a) {
+            if ($a['tipo'] === 'roteiro') { $dest_rot = $a['destino']; break; }
+        }
+    }
+    if ($existe($dest_rot)) {
+        $atual = (string) ($ctx['roteiro_slug'] ?? '');
+        foreach (array_values((array) $venda) as $i => $r) {
+            $slug = (string) ($r['slug'] ?? '');
+            if ($slug === '' || $slug === $atual) continue;
+            $quando = trim((string) po_quando($r));
+            $out['rot_' . ($i + 1)] = ['descricao' => 'Pede a viagem "' . trim((string) ($r['titulo'] ?? '')) . '"' . ($quando !== '' ? ' (' . $quando . ')' : ''),
+                                       'card' => $dest_rot, 'roteiro_slug' => $slug];
+        }
+    }
+
+    $humano = $grafo['humano'] ?? null;
+    if ($existe($humano) && $humano !== (string) $card_id) {
+        $out['equipe'] = ['descricao' => 'Quer falar com uma pessoa, ou faz uma pergunta que as outras saídas não respondem', 'card' => $humano];
+    }
+    $out['cortesia'] = ['descricao' => 'Só agradece, cumprimenta ou reage, sem pedir nada', 'card' => null];
+    return $out;
+}
+
+/* ['card','ctx','motivo' => 'ia'|'cortesia','saida'] ou null (IA fora). */
+function wa_fluxo_interpreta($grafo, $card_id, $ev, $ctx) {
+    $card = $grafo['cards'][$card_id] ?? null;
+    if (!is_array($card)) return null;
+    $catalogo = (array) wa_fl_call('roteiros');
+    $saidas = wa_fluxo_saidas_ia($grafo, $card_id, $ctx, wa_fluxo_roteiros_venda($catalogo));
+    if (!$saidas) return null;
+
+    $slug = (string) ($ctx['roteiro_slug'] ?? '');
+    $roteiro = $slug !== '' ? wa_acha_roteiro($slug, $catalogo) : null;
+    $pergunta = wa_fluxo_texto((string) ($card['texto'] ?? ''), wa_fluxo_vars_do_roteiro($roteiro, '', $ctx));
+    $contexto = $roteiro !== null ? 'A conversa é sobre a viagem "' . trim((string) ($roteiro['titulo'] ?? '')) . '".' : '';
+    $desc = [];
+    foreach ($saidas as $k => $x) $desc[$k] = $x['descricao'];
+
+    $v = wa_fl_call('ia_escolhe', $ev, $pergunta, $desc, $contexto);
+    if (!is_array($v)) return null;
+    $k = (string) ($v['saida'] ?? '');
+    if ($k === 'nenhuma' || !isset($saidas[$k]) || (float) ($v['confianca'] ?? 0) < WA_FLUXO_IA_CONFIANCA) {
+        if (!isset($saidas['equipe'])) return null;
+        $k = 'equipe';
+    }
+    if ($k === 'cortesia') return ['card' => null, 'ctx' => $ctx, 'motivo' => 'cortesia', 'saida' => 'cortesia'];
+    $novo = ['roteiro_slug' => $saidas[$k]['roteiro_slug'] ?? ($ctx['roteiro_slug'] ?? null),
+             'destino_nome' => $ctx['destino_nome'] ?? null,
+             'tentativas'   => 0,
+             'roteiros_enviados' => (array) ($ctx['roteiros_enviados'] ?? [])];
+    return ['card' => $saidas[$k]['card'], 'ctx' => $novo, 'motivo' => 'ia', 'saida' => $k];
+}
+
+/* O roteador que o motor e o simulador usam: o de sempre, e a IA onde ele so
+   tinha palpite. Clique nunca vai a IA (o id do botao ja e a escolha, e um
+   clique antigo tem que continuar sendo ignorado pelo motor). */
+function wa_fluxo_proximo_ia($grafo, $card_id, $resposta, $ctx, $texto_cru, $ev) {
+    $p = wa_fluxo_proximo($grafo, $card_id, $resposta, $ctx, $texto_cru);
+    if (!is_array($ev) || in_array($ev['tipo_msg'] ?? '', ['list_reply', 'button_reply', 'button'], true)) return $p;
+    if (!in_array($grafo['cards'][$card_id]['tipo'] ?? '', WA_CARD_ESPERA, true)) return $p;
+    $certeiro = ((string) $resposta !== '' && in_array($p['motivo'] ?? '', ['opcao', 'escolheu'], true))
+        || (($p['motivo'] ?? '') === 'atalho' && ($p['atalho_tipo'] ?? '') !== 'palavras');
+    if ($certeiro) return $p;
+    return wa_fluxo_interpreta($grafo, $card_id, $ev, $ctx) ?? $p;
 }
 
 /* ---------- sim/nao digitado num card de botoes (30/11/2026) ----------
@@ -1597,6 +1733,19 @@ function wa_fluxo_executa($grafo, $card_id, $wa_id, $ctx, $nome) {
     // nunca guardada na conversa: o roteiro pode mudar de status entre duas
     // mensagens, e o executor e quem tem o catalogo na mao.
     $ctx['roteiro_semanal'] = $roteiro !== null && ($roteiro['status_viagem'] ?? null) === 'semanal';
+
+    /* DESTINO A PARTIR DO ROTEIRO (08/12/2026): quem diz que prefere outras
+       datas recebe a oferta da lista de espera, e a conversa veio de um
+       roteiro, nao de um destino. Sem destino no contexto, ele sai do TITULO
+       do roteiro (o mesmo criterio do atalho `encerrado`), e so quando o card
+       usa: texto com {destino} ou `marca` com +destino. Destino que a pessoa
+       ja disse vence sempre. */
+    $usa_destino = strpos((string) ($card['texto'] ?? ''), '{destino}') !== false
+        || in_array('+destino', [$card['config']['espera'] ?? null, $card['config']['interesses'] ?? null], true);
+    if ($usa_destino && $roteiro !== null && trim((string) ($ctx['destino_nome'] ?? '')) === '') {
+        $titulo = trim((string) ($roteiro['titulo'] ?? ''));
+        if ($titulo !== '') $ctx['destino_nome'] = wa_destino_unico($titulo, (array) wa_fl_call('destinos')) ?? $titulo;
+    }
 
     $corpo = wa_fluxo_texto((string) ($card['texto'] ?? ''), wa_fluxo_vars_do_roteiro($roteiro, $nome, $ctx));
     $vazio = trim($corpo) === '';

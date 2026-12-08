@@ -175,7 +175,15 @@ ok($n_call >= 2, 'ha ao menos as duas leituras conhecidas do catalogo, achei ' .
 /* Duas desde 27/11/2026: o atalho encerrado por FRASE e o por ROTEIRO JA
    CONHECIDO (o do anuncio, wa_fluxo_atalho_slug). Nenhuma das duas monta lista. */
 ok($n_enc === 2, 'os atalhos encerrado leem o catalogo envolvidos, achei ' . $n_enc);
-ok($n_call === $n_env + $n_enc + 1,
+/* 08/12/2026: a IA que escolhe a saida (wa_fluxo_interpreta) le o catalogo
+   INTEIRO uma vez, para achar a viagem da conversa mesmo fora da venda (a
+   pergunta do card cita o nome dela). A lista que ela oferece passa por
+   wa_fluxo_roteiros_venda, e isso e travado aqui. */
+$n_ia   = preg_match_all('/\$catalogo = \(array\) wa_fl_call\(\x27roteiros\x27\);/', $src);
+ok($n_ia === 1, 'o interpretador le o catalogo uma vez, achei ' . $n_ia);
+ok(preg_match('/wa_fluxo_saidas_ia\(\$grafo, \$card_id, \$ctx, wa_fluxo_roteiros_venda\(\$catalogo\)\)/', $src) === 1,
+   'as viagens que a IA pode escolher saem de wa_fluxo_roteiros_venda');
+ok($n_call === $n_env + $n_enc + $n_ia + 1,
    'toda leitura do catalogo em wa-fluxo.php passa por wa_fluxo_roteiros_venda, fora a da closure: leituras=' . $n_call . ' envolvidas=' . $n_env);
 ok(preg_match('/wa_fluxo_roteiros_venda\(wa_fl_call\(\x27roteiros\x27\)\)/', $src) === 1,
    'o wa_fl_call de roteiros de wa_fluxo_proximo passa por wa_fluxo_roteiros_venda');

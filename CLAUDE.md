@@ -235,6 +235,22 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 > - **PDFs comprimidos no mesmo nome** (Vietnã 25,8→5,8 MB, Grécia 25,1→7,4, Peru 17,1→4,0, Puglia
 >   13,7→4,2, Escandinávia 5,8→3,6). Originais em `~/.claude/projects/<projeto>/backups/pdf-originais-2026-12-07/`.
 >
+> ### ◆ ROBÔ INTERPRETA TODA MENSAGEM COM IA (08/12/2026, NO AR, triagem versão 8)
+>
+> Teste do Fabiano: "gostei, como funciona para reservar?" na pausa depois do PDF foi calado para a equipe e
+> o cliente ficou sem resposta. Agora, enquanto o robô conduz, a IA (`wa_ia_escolhe`: Haiku em texto/imagem,
+> Gemini em áudio/vídeo) escolhe UMA das saídas que o fluxo já tem no ponto da conversa
+> (`wa_fluxo_saidas_ia`: botões do card, atalhos de palavras, "ver outras viagens", "pedir outra viagem",
+> "falar com a equipe", "cortesia"); quem responde continua sendo o card da Laís. Vale no card que espera
+> (`wa_fluxo_proximo_ia`, motor E simulador), na pausa antes da pergunta (a pergunta agendada nunca sai) e no
+> recomeço da conversa. **Determinístico, sem IA:** clique, número/nome na lista, atalhos de roteiro/destino/
+> encerrado. **"nenhuma" ou confiança < 0,6 vai para o card humano, que AVISA o cliente** (nunca mais silêncio).
+> IA fora do ar = regra de antes. `opcao_nao` entra na descrição do botão (sem isso o "não" seco virava
+> "ainda não li"). Sonda no servidor: 12/12 frases certas, 1 a 3 s cada. **Quem falou com o robô nas últimas
+> 24h não recebe boas-vindas de novo** (`WA_RECENTE_SEG`). **"Prefiro outras datas" oferece a lista de espera**
+> (card 031 → 015; "Não, obrigado" → 029); o destino sai do título do roteiro quando a conversa não tem um.
+> Testes: `test-wa-ia-escolha.php`, `test-wa-fluxo-ia.php`, `test-wa-motor-ia.php`.
+>
 > ### ▶ ROBÔ RELIGADO EM 08/12/2026 (pedido do Fabiano)
 >
 > `POST /subscribed_apps` na WABA `374665579072339`; `GET` conferido mostra o app `4057725214358864`.

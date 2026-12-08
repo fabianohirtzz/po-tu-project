@@ -230,7 +230,7 @@ wa_fluxo_set_deps(['destinos' => function () use ($DESTINOS) { return $DESTINOS;
    ancorado falharia num dos dois estados do worktree. */
 foreach (['wa-motor.php', 'wa-sim.php'] as $arq) {
     $src = str_replace("\r\n", "\n", file_get_contents(__DIR__ . '/../lib/' . $arq));
-    $todas  = preg_match_all('/wa_fluxo_proximo\s*\(/', $src);
+    $todas  = preg_match_all('/wa_fluxo_proximo(?:_ia)?\s*\(/', $src);
     $quatro = preg_match_all('/wa_fluxo_proximo\s*\([^;]*\$ctx\s*\)/', $src);
     ok($todas > 0, $arq . ' chama wa_fluxo_proximo');
     ok($quatro === 0, $arq . ' nao tem nenhuma chamada de 4 argumentos: toda rota de producao recebe o texto cru (achei ' . $quatro . ')');
@@ -240,7 +240,7 @@ foreach (['wa-motor.php', 'wa-sim.php'] as $arq) {
    a trava acima passaria com um '' em todo lugar e o atalho nunca dispararia
    em producao, com a suite inteira verde. */
 $motor = str_replace("\r\n", "\n", file_get_contents(__DIR__ . '/../lib/wa-motor.php'));
-ok(preg_match('/wa_fluxo_proximo\(\$grafo, \$atual, \$resposta, \$ctx, \$texto\)/', $motor) === 1,
+ok(preg_match('/wa_fluxo_proximo_ia\(\$grafo, \$atual, \$resposta, \$ctx, \$texto, \$ev\)/', $motor) === 1,
    'no ponto 2 o motor passa $texto (a frase do cliente), nao vazio');
 
 /* ---------- destino com roteiro A VENDA nao e "sem data" (27/11/2026) ----------

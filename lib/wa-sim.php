@@ -368,8 +368,18 @@ function wa_sim_passo($grafos, $fluxo_id, $card_id, $resposta, $ctx, $clicou = f
         /* Card que espera: a resposta decide para onde ir. Digitado so conta
            no `roteiros`. */
         $vale = ($clicou || ($grafo['cards'][$card]['tipo'] ?? '') === 'roteiros') ? (string) $resposta : '';
-        $p = wa_fluxo_proximo($grafo, $card, $vale, $ctx, (string) $resposta);
+        /* A MESMA leitura do ar (08/12/2026): digitado passa pela IA, que
+           escolhe uma saida do card; clique segue o botao. */
+        $ev_sim = ['tipo' => 'mensagem', 'tipo_msg' => $clicou ? 'button_reply' : 'text', 'texto' => (string) $resposta];
+        $p = wa_fluxo_proximo_ia($grafo, $card, $vale, $ctx, (string) $resposta, $ev_sim);
+        if (($p['motivo'] ?? '') === 'cortesia') {
+            $avisos[] = 'A IA leu esta mensagem como agradecimento. No ar, nada é enviado e a pergunta continua valendo.';
+            return $fim('aguardando', true, $card, null);
+        }
         $ctx = $p['ctx'];
+        if (($p['motivo'] ?? '') === 'ia' && is_string($p['card'] ?? null)) {
+            $avisos[] = 'A IA interpretou a mensagem e seguiu para "' . (string) ($grafo['cards'][$p['card']]['titulo'] ?? $p['card']) . '".';
+        }
         if ($p['card'] === null) {
             $avisos[] = 'Este card não tem saída para essa resposta. No ar, a conversa iria para você.';
             return $fim('humano', false, null, 'card sem saida: ' . $p['motivo']);

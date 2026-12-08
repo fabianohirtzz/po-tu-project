@@ -114,6 +114,9 @@ function fx_instala() {
         // A IA do primeiro contato nunca toca a rede no teste: sem veredito
         // (null), o motor segue a regra de palavras. 10i troca este duble.
         'ia_lead'        => function () { return null; },
+        // A IA que escolhe a saida do card (08/12/2026): fora do ar por padrao,
+        // e o motor segue o roteador de antes. test-wa-motor-ia troca o duble.
+        'ia_escolhe'     => function () { return null; },
         'destinos'       => function () { return []; },
         'roteiros'       => 'fx_roteiros',
         /* A lista de espera por destino mora em tabela propria (po_wa_espera) e
