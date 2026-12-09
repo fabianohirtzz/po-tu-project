@@ -261,6 +261,13 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 > de destino só lia TEXTO. Agora a transcrição passa pelos atalhos do card, e quando a IA só acha "equipe" ou "lista"
 > a frase passa pelos atalhos de destino/encerrado do card atual e do inicial (card 022, lista de espera). Escolha clara
 > da IA nunca é trocada; roteiro à venda nunca vira "sem data".
+> **Primeiro contato ILEGÍVEL vai para a lista (09/12, no ar):** lead do anúncio do Vietnã escreveu "gostaria de saber
+> mais sobre o grupo para o Vietnã" e a Meta entregou só um `unsupported` VAZIO (sem texto, sem `referral`; a versão do
+> webhook é v26.0 em todos os campos, não é isso). Recebia "Como podemos ajudar?" e sumia: 30 casos em 14 dias. Agora,
+> sem texto, sem transcrição e sem anúncio conhecido, entra pelo botão do card inicial que leva à lista
+> (`wa_fluxo_opcao_lista`), com a saudação do atalho de roteiro. A rajada (texto chegando atrás) e o anúncio conhecido
+> continuam vencendo. O webhook passou a gravar o motivo da Meta em `po_wa_mensagens.payload.erro_meta` (código e
+> título, nunca conteúdo): conferir nos próximos casos para entender o padrão. `test-wa-motor-ia.php` (11), `test-wa-webhook.php`.
 > **Triagem versão 9 (08/12):** card 004 "Atendimento humano" fala em "nossa equipe", não mais no nome da Laís (nenhum
 > texto do fluxo cita o nome dela). v9 = cópia da v8 com só esse texto trocado, conferido por diferença de grafo.
 >

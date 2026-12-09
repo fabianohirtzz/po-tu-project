@@ -533,6 +533,18 @@ function wa_ctx_da_conversa($conv) {
 
 /* A saudacao de um atalho do card inicial: o primeiro do tipo, ou o de indice
    $i. Vazia quando nao ha. */
+/* O card da LISTA de viagens que um card oferece num botao ("Conhecer as
+   viagens" -> "Qual viagem?"). null se nenhum botao leva a uma lista. */
+function wa_fluxo_opcao_lista($grafo, $card_id) {
+    $card = $grafo['cards'][$card_id] ?? [];
+    $ops = $card['opcoes'] ?? ($card['config']['opcoes'] ?? []);
+    foreach ((array) $ops as $op) {
+        $d = (string) ($op['destino'] ?? '');
+        if (in_array($grafo['cards'][$d]['tipo'] ?? '', ['roteiros', 'lista'], true)) return $d;
+    }
+    return null;
+}
+
 function wa_saudacao_atalho($card, $tipo, $i = null) {
     foreach (wa_atalhos_do_card($card) as $k => $a) {
         if ($i !== null ? $k === $i : $a['tipo'] === $tipo) return (string) $a['saudacao'];
@@ -1004,6 +1016,22 @@ function wa_processar_evento($ev) {
        A frase vem antes porque e a pessoa falando ("quero falar com alguem"). */
     if ($at === null && $slug !== null) {
         $at = wa_fluxo_atalho_slug($grafo, $grafo['cards'][$inicial], $slug);
+    }
+    /* PRIMEIRO CONTATO ILEGIVEL (09/12/2026). O lead do anuncio do Vietna
+       escreveu "gostaria de saber mais sobre o grupo para o Vietna" e a Meta
+       entregou so um `unsupported` vazio: sem texto, sem transcricao, sem o
+       anuncio. Ele recebia "Como podemos ajudar?" e sumia (30 casos em 14
+       dias). Sem nada para ler, quem chega assim quer conhecer uma viagem: vai
+       direto para a lista, pelo botao do card inicial que leva a ela, com a
+       saudacao do atalho de roteiro. Anuncio conhecido ja decidiu acima.
+       A regra da rajada (texto chegando atras do ilegivel) vem antes, entao
+       aqui so chega o ilegivel que ficou sozinho. */
+    if ($at === null && ($ev['tipo_msg'] ?? '') === 'unsupported' && trim((string) $texto_atalho) === '') {
+        $lista = wa_fluxo_opcao_lista($grafo, $inicial);
+        if ($lista !== null) {
+            $at = ['card' => $lista, 'tipo' => 'ilegivel', 'roteiro_slug' => null, 'destino_nome' => null,
+                   'saudacao' => wa_saudacao_atalho($grafo['cards'][$inicial], 'roteiro')];
+        }
     }
     /* IA NA PORTA (08/12/2026): a frase nao casou nome de viagem nem palavra,
        entao a IA le o que a pessoa quer entre as saidas do card inicial. Para

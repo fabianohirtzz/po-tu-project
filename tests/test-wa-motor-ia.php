@@ -134,4 +134,29 @@ ok(textos() === ['Ainda nao temos data aberta para Japão. Quer entrar na lista 
    'audio pedindo destino sem data recebe a lista de espera, nao a equipe (veio: ' . json_encode(textos()) . ')');
 ok(conv()['estado'] === 'aguardando' && conv()['card_atual'] === 'sd', 'a conversa segue com o robo');
 
+/* 11. Primeiro contato ILEGIVEL (caso real de 09/12): o lead do anuncio do
+   Vietna escreveu "gostaria de saber mais sobre o grupo para o Vietna", a Meta
+   entregou so um `unsupported` vazio (sem texto, sem anuncio) e o robo mandou
+   "Como podemos ajudar?". Sem nada para ler, o pedido e o de quem quer uma
+   viagem: vai direto para a lista, com a saudacao do atalho de roteiro. */
+$DB = fx_banco_inicial(); $ENVIADAS = []; $QUERIES = [];
+$DB['po_wa_fluxo_versoes'][0]['grafo']['cards']['boas']['config']['atalhos'] = [
+    ['tipo' => 'roteiro', 'destino' => 'lista', 'palavras' => [], 'saudacao' => 'Ola! Bem-vindo a agencia.']];
+fx_instala();
+wa_motor_set_anuncios([]);
+ia(null);
+wa_motor_set_deps(['parece_lead' => 'wa_parece_lead', 'pausa' => function () {}]);
+$acao = wa_processar(ev('', ['tipo_msg' => 'unsupported']));
+ok(textos()[0] === 'Ola! Bem-vindo a agencia.' && ($ENVIADAS[1][0] ?? '') === 'list',
+   'ilegivel: saudacao e a lista de viagens, nunca o "sobre o que quer falar" (veio: ' . json_encode(textos()) . ", acao $acao)");
+ok(conv()['card_atual'] === 'lista' && conv()['estado'] === 'aguardando', 'a conversa espera a escolha da viagem');
+
+/* 11c. "oi" legivel continua nas boas-vindas: a regra e so para o ilegivel */
+$DB = fx_banco_inicial(); $ENVIADAS = []; $QUERIES = [];
+fx_instala();
+wa_motor_set_anuncios([]);
+ia(null);
+wa_processar(ev('oi, quero saber das viagens'));
+ok(conv()['card_atual'] === 'boas', 'texto legivel segue para as boas-vindas');
+
 echo "test-wa-motor-ia OK\n";

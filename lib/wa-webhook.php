@@ -81,6 +81,7 @@ function wa_registra_evento($ev) {
     // O anuncio fica registrado na mensagem: sem isto nao ha como saber, depois,
     // o que o anuncio dizia quando o robo errou o roteiro.
     if (!empty($ev['anuncio'])) $linha['payload'] = ['anuncio' => $ev['anuncio']];
+    if (!empty($ev['erro_meta'])) $linha['payload'] = ($linha['payload'] ?? []) + ['erro_meta' => $ev['erro_meta']];
     $r = wa_db_http('POST', wa_db_url('po_wa_mensagens'), json_encode($linha), wa_db_headers());
 
     if (!$r) {
@@ -127,6 +128,8 @@ function wa_parse_evento($json) {
                     // De qual viagem o anuncio fala (lib/wa-motor.php, ponto 1).
                     'anuncio'       => wa_anuncio_msg($m),
                     'anuncio_texto' => wa_anuncio_texto(wa_anuncio_msg($m)),
+                    // Por que a Meta entregou vazio (`unsupported`): codigo e titulo.
+                    'erro_meta'     => wa_erro_msg($m),
                 ];
             }
 
@@ -201,6 +204,18 @@ function wa_anuncio_msg($m) {
     $out = [];
     foreach (['source_id', 'source_type', 'source_url', 'headline', 'body', 'media_type'] as $k) {
         if (isset($r[$k]) && is_scalar($r[$k]) && trim((string) $r[$k]) !== '') $out[$k] = trim((string) $r[$k]);
+    }
+    return $out;
+}
+
+/* O motivo que a Meta da quando entrega a mensagem vazia (`unsupported`):
+   so codigo, titulo e o detalhe tecnico dela. [] quando nao ha erro. */
+function wa_erro_msg($m) {
+    $out = [];
+    foreach ((array) ($m['errors'] ?? []) as $e) {
+        if (!is_array($e)) continue;
+        $out[] = ['code' => $e['code'] ?? null, 'title' => (string) ($e['title'] ?? ''),
+                  'details' => (string) ($e['error_data']['details'] ?? '')];
     }
     return $out;
 }

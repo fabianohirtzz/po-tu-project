@@ -73,6 +73,21 @@ ok($ev[0]['anuncio_texto'] === 'Vietnã completo Saída em fevereiro de 2027', '
 ok(($ev[0]['anuncio']['headline'] ?? '') === 'Vietnã completo' && ($ev[0]['anuncio']['source_url'] ?? '') === 'https://www.instagram.com/p/x',
     'o referral inteiro (sem o ctwa_clid) segue no evento, para ficar registrado');
 
+/* O MOTIVO do `unsupported` (09/12/2026). A Meta entrega a mensagem do lead
+   vazia e diz o porque em `errors`; sem guardar isso nao ha como entender o
+   padrao. Fica so codigo e titulo, nunca o conteudo da mensagem. */
+$uns = json_decode('{
+ "entry":[{"changes":[{"value":{
+   "messages":[{"from":"5548996048882","id":"wamid.UNS","timestamp":"1757548800","type":"unsupported",
+     "errors":[{"code":131051,"title":"Message type unknown","message":"Message type unknown",
+       "error_data":{"details":"Message type is currently not supported."}}]}]
+ }}]}]}', true);
+$ev = wa_parse_evento($uns);
+ok($ev[0]['tipo_msg'] === 'unsupported', 'tipo unsupported');
+ok(($ev[0]['erro_meta'] ?? null) === [['code' => 131051, 'title' => 'Message type unknown', 'details' => 'Message type is currently not supported.']],
+   'o motivo da Meta segue no evento: ' . json_encode($ev[0]['erro_meta'] ?? null));
+ok(($ev = wa_parse_evento($ad2)) && ($ev[0]['erro_meta'] ?? null) === [], 'mensagem normal nao tem erro');
+
 
 // --- resposta do menu de lista vira o slug escolhido
 $lista = json_decode('{
