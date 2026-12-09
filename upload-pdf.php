@@ -33,7 +33,9 @@
      chunk    : a fatia binária
    SAÍDA (JSON):
      fatia intermediária → { ok:true, received:<bytes> }
-     última fatia        → { ok:true, url:"https://.../docs/x.pdf" }
+     última fatia        → { ok:true, url:"https://.../docs/x.pdf",
+                             bytes_antes:<enviado>, bytes:<publicado> }
+   A última fatia comprime o PDF com o Ghostscript (lib/po-pdf.php).
 ============================================================ */
 
 // ---------------------- CONFIG ----------------------
@@ -172,9 +174,15 @@ if ($head !== '%PDF-') {
     fail(415, 'Arquivo não é um PDF válido.');
 }
 
+// Comprime antes de publicar (lib/po-pdf.php). Na duvida fica o original,
+// entao o envio nunca falha por causa disto.
+require_once __DIR__ . '/lib/po-pdf.php';
+$comp = po_pdf_comprime($part);
+
 $final = $PDF_DIR . '/' . $slug . '-' . substr(bin2hex(random_bytes(4)), 0, 8) . '.pdf';
 if (!@rename($part, $final)) { @unlink($part); fail(500, 'Falha ao publicar o PDF.'); }
 @chmod($final, 0644);
 limpaAntigos($PDF_DIR, $slug, $final);
 
-echo json_encode(['ok' => true, 'url' => baseUrl() . '/docs/' . basename($final)]);
+echo json_encode(['ok' => true, 'url' => baseUrl() . '/docs/' . basename($final),
+                  'bytes_antes' => $comp['antes'], 'bytes' => $comp['depois']]);

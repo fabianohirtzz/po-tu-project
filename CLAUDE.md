@@ -234,6 +234,13 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 >   duas (card e `wa_apresentacao`), travadas no `test-fluxo-painel.mjs`.
 > - **PDFs comprimidos no mesmo nome** (Vietnã 25,8→5,8 MB, Grécia 25,1→7,4, Peru 17,1→4,0, Puglia
 >   13,7→4,2, Escandinávia 5,8→3,6). Originais em `~/.claude/projects/<projeto>/backups/pdf-originais-2026-12-07/`.
+> - **PDF COMPRIMIDO AUTOMATICAMENTE NO ENVIO (08/12/2026, no ar).** O `upload-pdf.php` passa o arquivo pelo
+>   Ghostscript do servidor (`/usr/bin/gs` 9.27, perfil `/ebook`, 150 dpi) antes de publicar (`lib/po-pdf.php`).
+>   O comprimido só entra com cabeçalho `%PDF-`, MESMO número de páginas e ganho de 10% ou mais; senão, ou com
+>   o gs com erro, fica o original e o envio não falha. Medido: Vietnã 30,9→5,8 MB em 22 s. Abaixo de 1 MB nem
+>   tenta. Os 15 PDFs de `/docs` passaram pela mesma função no mesmo dia (originais em
+>   `backups/pdf-originais-2026-12-08/`). O aviso do painel ainda mostra o tamanho ENVIADO (o `app.js` do
+>   servidor tem mudanças do Carlos e não foi mexido); a resposta já traz `bytes` (publicado). `test-po-pdf.php`.
 >
 > ### ◆ ROBÔ INTERPRETA TODA MENSAGEM COM IA (08/12/2026, NO AR, triagem versão 8)
 >
