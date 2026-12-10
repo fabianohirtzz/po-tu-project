@@ -268,6 +268,13 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 > (`wa_fluxo_opcao_lista`), com a saudação do atalho de roteiro. A rajada (texto chegando atrás) e o anúncio conhecido
 > continuam vencendo. O webhook passou a gravar o motivo da Meta em `po_wa_mensagens.payload.erro_meta` (código e
 > título, nunca conteúdo): conferir nos próximos casos para entender o padrão. `test-wa-motor-ia.php` (11), `test-wa-webhook.php`.
+> **"Está no PDF" e pedido de roteiro na conversa da equipe (10/12, no ar):** (1) com o PDF do robô enviado nas últimas 48h,
+> pergunta que ele responde ("Valor um casal de idosos", datas, incluso, pagamento, "mais informações") recebe UMA vez o
+> lembrete gentil `WA_PDF_LEMBRETE` (saída `material` da IA, só existe com `$ctx['pdf_lembrete']`); a pergunta aberta ou
+> agendada continua valendo; a segunda pergunta vai para a equipe. (2) Conversa `humano` que recebe pedido de UM roteiro à
+> venda (pelo anúncio, ou pelo nome no texto fora da agenda pessoal) e está PARADA (equipe sem falar há 3 dias) é agendada na
+> porta do atalho de roteiro (card 026) para 15 min (`WA_HUMANO_ESPERA_MIN`), no horário permitido; se a Laís responde antes,
+> o eco devolve para a equipe e nada sai (`wa_humano_pede_roteiro`). Testes 12 e 13 do `test-wa-motor-ia.php`.
 > **Triagem versão 9 (08/12):** card 004 "Atendimento humano" fala em "nossa equipe", não mais no nome da Laís (nenhum
 > texto do fluxo cita o nome dela). v9 = cópia da v8 com só esse texto trocado, conferido por diferença de grafo.
 >

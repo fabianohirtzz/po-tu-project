@@ -842,6 +842,17 @@ function wa_fluxo_saidas_ia($grafo, $card_id, $ctx, $venda) {
         }
     }
 
+    /* JA ESTA NO PDF (10/12/2026). Caso real: o PDF saiu ("todos os detalhes
+       da viagem, servicos incluidos e valores") e a resposta foi "Valor um
+       casal de idosos", que a IA mandou para a equipe. Com o PDF da conversa
+       ainda na tela, pergunta que ele responde ganha um lembrete gentil do
+       documento, uma vez so por conversa. Quem decide se vale e o motor, que
+       le o log de envios, e passa a marca em $ctx['pdf_lembrete']. */
+    if (!empty($ctx['pdf_lembrete'])) {
+        $out['material'] = ['descricao' => 'Pergunta algo que o PDF já enviado responde: valores, preço para casal ou individual, datas, o que está incluído, hotéis, condições de pagamento, roteiro dia a dia, ou pede mais informações da viagem',
+                            'card' => null];
+    }
+
     $humano = $grafo['humano'] ?? null;
     if ($existe($humano) && $humano !== (string) $card_id) {
         $out['equipe'] = ['descricao' => 'Quer falar com uma pessoa, ou faz uma pergunta que as outras saídas não respondem', 'card' => $humano];
@@ -873,6 +884,7 @@ function wa_fluxo_interpreta($grafo, $card_id, $ev, $ctx) {
         $k = 'equipe';
     }
     if ($k === 'cortesia') return ['card' => null, 'ctx' => $ctx, 'motivo' => 'cortesia', 'saida' => 'cortesia'];
+    if ($k === 'material') return ['card' => null, 'ctx' => $ctx, 'motivo' => 'material', 'saida' => 'material'];
 
     /* VIAGEM SEM DATA (08/12/2026). Caso real: audio "voces tem viagem pra
        Turquia?" depois das boas-vindas foi para a equipe. A Turquia nao esta a

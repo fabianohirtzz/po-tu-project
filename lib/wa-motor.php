@@ -648,8 +648,12 @@ function wa_processar_evento($ev) {
     $recente = $conv && !empty($conv['updated_at'])
         && strtotime((string) $conv['updated_at']) > time() - WA_RECENTE_SEG;
 
-    // Conversa entregue a humana nunca volta para o robo.
-    if (($conv['estado'] ?? '') === 'humano') return 'silenciado';
+    /* Conversa entregue a humana nunca volta para o robo, com UMA excecao
+       (10/12/2026): o pedido de um roteiro a venda que a equipe nao responde
+       (wa_humano_pede_roteiro). */
+    if (($conv['estado'] ?? '') === 'humano') {
+        return wa_humano_pede_roteiro($wa_id, $ev, $texto) ? 'humano_roteiro_agendado' : 'silenciado';
+    }
 
     /* Conversa que o robo ENCERROU (despedida, lista de espera, perdido):
        "Obrigada!", reacao ou figurinha e cortesia, nao pedido. Sem isto a
@@ -694,8 +698,11 @@ function wa_processar_evento($ev) {
         $atual = (string) ($conv['card_atual'] ?? '');
         if (is_array($grafo) && isset($grafo['cards'][$atual])) {
             $ctx = wa_ctx_da_conversa($conv);
+            $ctx['pdf_lembrete'] = wa_pdf_lembrete_pode($wa_id, $conv);
             $ia = wa_fluxo_interpreta($grafo, $atual, $ev, $ctx);
             if ($ia !== null && $ia['motivo'] === 'cortesia') return 'agendado_cortesia';
+            // A pergunta agendada continua valendo: sai na hora marcada.
+            if ($ia !== null && $ia['motivo'] === 'material') return wa_lembra_pdf($wa_id);
             $dest = $ia !== null ? $ia['card'] : ($grafo['humano'] ?? null);
             if (is_string($dest) && isset($grafo['cards'][$dest])) {
                 wa_conversa_set($wa_id, ['agendado_at' => null]);
@@ -903,9 +910,12 @@ function wa_processar_evento($ev) {
         $resposta = ($clique || $digita) ? $texto : '';
         /* A IA le o que foi digitado ou falado (08/12/2026); clique, numero e
            nome de roteiro seguem deterministicos dentro do roteador. */
+        if (!$clique) $ctx['pdf_lembrete'] = wa_pdf_lembrete_pode($wa_id, $conv);
         $p = wa_fluxo_proximo_ia($grafo, $atual, $resposta, $ctx, $texto, $ev);
         // So agradeceu: nada muda, a pergunta continua valendo.
         if (($p['motivo'] ?? '') === 'cortesia') return 'cortesia';
+        // Perguntou o que o PDF responde: o lembrete, e a pergunta segue aberta.
+        if (($p['motivo'] ?? '') === 'material') return wa_lembra_pdf($wa_id);
         /* Clique num botao de mensagem ANTERIOR (segundo teste real, 25/11/2026):
            com duas boas-vindas na tela, o segundo toque em "Conhecer as
            viagens" chegava com a conversa ja na lista e caia no "nao
@@ -961,29 +971,7 @@ function wa_processar_evento($ev) {
     // Conversa nova (ou recomecada): o contexto nasce limpo. Carregar o
     // roteiro_slug de uma conversa encerrada faria quem volta um mes depois
     // receber o PDF da viagem de antes. So o anuncio mapeado semeia o roteiro.
-    $slug = null;
-    if (!empty($ev['ad_id'])) {
-        $mapa = $GLOBALS['WA_ANUNCIOS'] ?? null;
-        if ($mapa === null) {
-            $linhas = wa_call('select', 'po_wa_anuncios', 'ad_id=eq.' . rawurlencode($ev['ad_id']));
-            $slug = $linhas[0]['roteiro_slug'] ?? null;
-        } else {
-            $slug = $mapa[$ev['ad_id']] ?? null;
-        }
-    }
-    /* Anuncio que o mapa nao conhece: o TITULO e o TEXTO do anuncio (vem no
-       referral) dizem a viagem. Um roteiro so, entre os que estao no site; e o
-       mapa aprende, para os proximos leads do mesmo anuncio (inclusive os que
-       chegam sem texto, como `unsupported`). Dois roteiros no texto: nada. */
-    if ($slug === null && !empty($ev['ad_id']) && trim((string) ($ev['anuncio_texto'] ?? '')) !== '') {
-        $no_site = array_values(array_filter((array) wa_call('roteiros'), 'wa_fluxo_roteiro_no_site'));
-        $slug = wa_roteiro_unico((string) $ev['anuncio_texto'], $no_site);
-        if ($slug !== null) {
-            wa_call('insert', 'po_wa_anuncios', ['ad_id' => (string) $ev['ad_id'], 'roteiro_slug' => $slug,
-                'rotulo' => mb_substr((string) $ev['anuncio_texto'], 0, 120)]);
-            if (isset($GLOBALS['WA_ANUNCIOS']) && is_array($GLOBALS['WA_ANUNCIOS'])) $GLOBALS['WA_ANUNCIOS'][(string) $ev['ad_id']] = $slug;
-        }
-    }
+    $slug = wa_slug_do_anuncio($ev);
     $ctx_novo = ['roteiro_slug' => $slug, 'tentativas' => 0];
 
     /* PONTO 1: a PRIMEIRA frase da conversa passa pelos atalhos do card
@@ -1103,6 +1091,140 @@ function wa_processar_evento($ev) {
    fluxos `palavra` de valores diferentes e uma mensagem que casa os dois, sem
    ele vence a linha que o banco devolveu primeiro, ao acaso. Com ele, vence o
    fluxo mais antigo, sempre o mesmo. */
+/* O roteiro do anuncio de onde a mensagem veio, ou null. Primeiro o mapa
+   (po_wa_anuncios: ad_id -> slug). Anuncio que o mapa nao conhece: o TITULO e
+   o TEXTO do anuncio (vem no referral) dizem a viagem. Um roteiro so, entre os
+   que estao no site; e o mapa aprende, para os proximos leads do mesmo anuncio
+   (inclusive os que chegam sem texto, como `unsupported`). Dois roteiros no
+   texto: nada. */
+function wa_slug_do_anuncio($ev) {
+    if (empty($ev['ad_id'])) return null;
+    $mapa = $GLOBALS['WA_ANUNCIOS'] ?? null;
+    if ($mapa === null) {
+        $linhas = wa_call('select', 'po_wa_anuncios', 'ad_id=eq.' . rawurlencode($ev['ad_id']));
+        $slug = $linhas[0]['roteiro_slug'] ?? null;
+    } else {
+        $slug = $mapa[$ev['ad_id']] ?? null;
+    }
+    if ($slug === null && trim((string) ($ev['anuncio_texto'] ?? '')) !== '') {
+        $no_site = array_values(array_filter((array) wa_call('roteiros'), 'wa_fluxo_roteiro_no_site'));
+        $slug = wa_roteiro_unico((string) $ev['anuncio_texto'], $no_site);
+        if ($slug !== null) {
+            wa_call('insert', 'po_wa_anuncios', ['ad_id' => (string) $ev['ad_id'], 'roteiro_slug' => $slug,
+                'rotulo' => mb_substr((string) $ev['anuncio_texto'], 0, 120)]);
+            if (isset($GLOBALS['WA_ANUNCIOS']) && is_array($GLOBALS['WA_ANUNCIOS'])) $GLOBALS['WA_ANUNCIOS'][(string) $ev['ad_id']] = $slug;
+        }
+    }
+    return $slug;
+}
+
+/* ---------- "esta no PDF" (10/12/2026) ----------
+   Depois do PDF, quem pergunta valor, data ou "mais informacoes" recebe um
+   lembrete gentil de que esta tudo no documento logo acima, sem sugerir que
+   a pessoa nao leu. UMA vez por conversa: a segunda pergunta ja e de quem
+   abriu o PDF e precisa de gente, e vai para a equipe como antes. */
+const WA_PDF_LEMBRETE = 'Fico feliz com o seu interesse! Todas essas informações estão no PDF que enviamos logo acima, '
+    . 'com o roteiro dia a dia, os serviços incluídos, os valores e as condições de pagamento. '
+    . 'É só tocar no documento para abrir. Se depois de ver ficar alguma dúvida, é só escrever por aqui que a nossa equipe ajuda.';
+const WA_PDF_LEMBRETE_SEG = 172800;   // o PDF precisa ter saido nas ultimas 48h
+
+/* O robo mandou um PDF a esta pessoa nas ultimas 48h e ainda nao mandou o
+   lembrete? Le o log de envios. Banco fora = false (vai para a equipe, como
+   antes: nunca um lembrete de PDF que talvez nao exista). */
+function wa_pdf_lembrete_pode($wa_id, $conv) {
+    if (trim((string) ($conv['roteiro_slug'] ?? '')) === '') return false;
+    $linhas = wa_call('select', 'po_wa_mensagens', 'wa_id=eq.' . rawurlencode($wa_id) . '&direcao=eq.out&autor=eq.robo'
+        . '&ts=gte.' . rawurlencode(gmdate('c', time() - WA_PDF_LEMBRETE_SEG)) . '&select=tipo,texto,autor');
+    $pdf = false;
+    foreach ((array) $linhas as $l) {
+        if (($l['autor'] ?? '') !== 'robo') continue;
+        if ((string) ($l['texto'] ?? '') === WA_PDF_LEMBRETE) return false;
+        if (($l['tipo'] ?? '') === 'document') $pdf = true;
+    }
+    return $pdf;
+}
+
+/* Manda o lembrete. A conversa nao muda: a pergunta (aberta ou agendada)
+   continua valendo. */
+function wa_lembra_pdf($wa_id) {
+    $envio = wa_envia_texto($wa_id, WA_PDF_LEMBRETE);
+    if (empty($envio['ok']) || empty($envio['wamid'])) {
+        error_log('wa_lembra_pdf: o lembrete nao saiu (' . (string) ($envio['erro'] ?? 'sem confirmacao') . ') | ' . $wa_id);
+        return 'falha_envio';
+    }
+    return 'lembrou_pdf';
+}
+
+/* ---------- pedido de roteiro numa conversa da equipe (10/12/2026) ----------
+   Caso real: o contato tinha falado com a Laís em 03/12 (conversa com a
+   equipe para sempre) e hoje voltou pelo anuncio do Vietna pedindo "saber
+   mais sobre o grupo para o Vietna". Ninguem respondeu.
+
+   Agora, quando a mensagem pede UM roteiro a venda, pelo anuncio de onde veio
+   ou pelo nome no texto, o robo AGENDA a mesma porta do atalho de roteiro do
+   card inicial (apresentacao, PDF, pergunta) para daqui a
+   WA_HUMANO_ESPERA_MIN minutos, no horario permitido. Se a Laís responder
+   antes, o eco dela devolve a conversa para a equipe e nada sai. So sinal
+   forte, sem IA. E so em conversa PARADA: a equipe nao falou com a pessoa
+   nos ultimos WA_HUMANO_PARADA_SEG (quem esta negociando o Vietna com a Laís
+   e escreve "Vietna" nao recebe o PDF no meio da conversa). Pelo TEXTO, o
+   numero da agenda pessoal dela fica de fora (amigo comentando a viagem);
+   pelo ANUNCIO, nao: clicou no anuncio, e interesse. */
+const WA_HUMANO_ESPERA_MIN = 15;
+const WA_HUMANO_PARADA_SEG = 259200;   // 3 dias
+
+function wa_humano_pede_roteiro($wa_id, $ev, $texto) {
+    $fluxos = wa_fluxos_ativos();
+    if (!$fluxos) return false;
+    $porta = wa_fluxo_porta($ev, $fluxos);
+    if ($porta === null) return false;
+    $versao_id = (string) $porta['versao_atual'];
+    $grafo = wa_fluxo_grafo($versao_id);
+    $inicial = (string) ($grafo['inicial'] ?? '');
+    if (!is_array($grafo) || !isset($grafo['cards'][$inicial])) return false;
+
+    $card = $grafo['cards'][$inicial];
+    $card['config']['atalhos'] = array_values(array_filter(wa_atalhos_do_card($card), function ($a) {
+        return $a['tipo'] === 'roteiro';
+    }));
+    $pelo_anuncio = false;
+    $at = wa_fluxo_atalho($grafo, $card, $texto, ['roteiro_slug' => null, 'tentativas' => 0]);
+    if ($at === null) {
+        $slug = wa_slug_do_anuncio($ev);
+        if ($slug !== null) {
+            $at = wa_fluxo_atalho_slug($grafo, $card, $slug);
+            $pelo_anuncio = $at !== null;
+        }
+    }
+    if ($at === null || empty($at['roteiro_slug'])) return false;
+
+    if (!$pelo_anuncio) {
+        $ag = wa_call('select_estrito', 'po_wa_agenda', 'wa_id=eq.' . rawurlencode($wa_id) . '&select=acao&limit=1');
+        if ($ag === null || ($ag[0]['acao'] ?? '') === 'nao_atender') return false;
+    }
+    $equipe = wa_call('select_estrito', 'po_wa_mensagens', 'wa_id=eq.' . rawurlencode($wa_id) . '&autor=eq.humano'
+        . '&ts=gte.' . rawurlencode(gmdate('c', time() - WA_HUMANO_PARADA_SEG)) . '&select=ts,autor&limit=1');
+    if ($equipe === null) return false;
+    foreach ($equipe as $l) {
+        if (($l['autor'] ?? '') === 'humano' && strtotime((string) ($l['ts'] ?? '')) > time() - WA_HUMANO_PARADA_SEG) return false;
+    }
+
+    wa_conversa_set($wa_id, [
+        'estado'           => 'agendado',
+        'card_atual'       => $at['card'],
+        'fluxo_versao_id'  => $versao_id,
+        'roteiro_slug'     => $at['roteiro_slug'],
+        'destino_nome'     => null,
+        'tentativas'       => 0,
+        'roteiros_enviados' => [],
+        'lembrete_at'      => null,
+        'agendado_at'      => gmdate('c', wa_horario_permitido(time() + WA_HUMANO_ESPERA_MIN * 60)),
+        'aguardando_desde' => gmdate('c'),
+    ]);
+    error_log('wa_processar: pedido de roteiro numa conversa da equipe, apresentacao agendada | ' . $wa_id);
+    return true;
+}
+
 function wa_fluxos_ativos() {
     return wa_call('select_estrito', 'po_wa_fluxos',
         'ativo=eq.true&versao_atual=not.is.null&select=id,nome,gatilho,gatilho_valor,ativo,versao_atual'

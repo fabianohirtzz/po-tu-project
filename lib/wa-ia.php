@@ -276,7 +276,8 @@ Você recebe a última mensagem do assistente e as saídas possíveis da convers
 Regras:
 - Interesse claro em seguir com a viagem (gostei, quero ir, como faço para reservar, como pago, quero garantir minha vaga, pode me inscrever) é a saída de quem aceita a data ou quer seguir, quando ela existir. Se não existir, é falar com a equipe.
 - Quem diz que a data não serve, que não pode nesse período ou que gostaria de outras datas escolhe a saída de outras datas, quando ela existir.
-- Pergunta que nenhuma saída responde (valores, quarto individual, formas de pagamento, documentos, hotéis, detalhes do roteiro) é falar com a equipe.
+- Pergunta sobre a viagem que o PDF já enviado responde (valores, preço para casal ou individual, datas, o que está incluído, hotéis, formas de pagamento, roteiro dia a dia, "quero mais informações") é a saída material, quando ela existir.
+- Pergunta que nenhuma saída responde (documentos, visto, saúde, um pedido especial, ou as perguntas acima quando a saída material não existir) é falar com a equipe.
 - Pedido de uma viagem específica só quando o cliente nomeia ou descreve essa viagem.
 - cortesia só quando a mensagem for apenas agradecimento, cumprimento, emoji ou reação, sem pedido nenhum.
 - Mensagem que você não entende, ou sem relação com viagens e com a conversa, é "nenhuma".

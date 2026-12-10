@@ -159,4 +159,88 @@ ia(null);
 wa_processar(ev('oi, quero saber das viagens'));
 ok(conv()['card_atual'] === 'boas', 'texto legivel segue para as boas-vindas');
 
+/* 12. "Esta no PDF" (caso real de 10/12): o PDF saiu e a resposta foi "Valor
+   um casal de idosos". Antes ia para a equipe; agora recebe o lembrete gentil
+   do documento, uma vez so, e a pergunta agendada continua valendo. */
+inicio(60);
+ia('material');
+$acao = wa_processar(ev('Valor um casal de idosos'));
+ok(isset($IA_PEDIDOS[0]['saidas']['material']), 'com o PDF na tela a IA pode escolher "esta no PDF"');
+ok($acao === 'lembrou_pdf' && textos() === [WA_PDF_LEMBRETE], "lembrete do PDF (deu: $acao, " . json_encode(textos()) . ')');
+ok(conv()['estado'] === 'agendado' && conv()['card_atual'] === 'data', 'a pergunta agendada segue de pe');
+$ENVIADAS = [];
+ia('material');
+wa_processar(ev('e para quarto individual?'));
+ok(!isset($IA_PEDIDOS[0]['saidas']['material']), 'o lembrete e uma vez so por conversa');
+ok(textos() === ['Ja chamo a equipe.'] && conv()['estado'] === 'humano', 'a segunda pergunta vai para a equipe (veio: ' . json_encode(textos()) . ')');
+
+/* 12b. Com a pergunta ja aberta (sem pausa) vale o mesmo */
+inicio(0);
+ia('material');
+ok(wa_processar(ev('quanto custa?')) === 'lembrou_pdf' && conv()['card_atual'] === 'data' && conv()['estado'] === 'aguardando',
+   'pergunta aberta: lembrete, e a pergunta continua valendo');
+
+/* 12c. Sem PDF enviado, a saida nem existe */
+$DB = fx_banco_inicial(); $ENVIADAS = []; $QUERIES = [];
+fx_instala(); wa_motor_set_anuncios([]); ia(null);
+wa_processar(ev('oi, quero saber das viagens'));
+ia('equipe');
+wa_processar(ev('qual o valor?'));
+ok($IA_PEDIDOS && !isset($IA_PEDIDOS[0]['saidas']['material']), 'sem PDF na conversa, nada de "esta no PDF"');
+
+/* 13. Pedido de roteiro numa conversa da EQUIPE (caso real de 10/12): falou
+   com a Lais em 03/12 e hoje voltou pelo anuncio pedindo o Vietna. Ninguem
+   respondia. Agora a apresentacao do roteiro e agendada para 15 min. */
+function humano_parado($dias) {
+    global $WA;
+    $GLOBALS['DB'] = fx_banco_inicial(); $GLOBALS['ENVIADAS'] = []; $GLOBALS['QUERIES'] = [];
+    $g = &$GLOBALS['DB']['po_wa_fluxo_versoes'][0]['grafo'];
+    $g['cards']['boas']['config']['atalhos'] = [['tipo' => 'roteiro', 'destino' => 'pdf', 'palavras' => [], 'saudacao' => 'Ola!']];
+    unset($g);
+    $GLOBALS['DB']['po_wa_conversas'][] = ['wa_id' => $WA, 'estado' => 'humano', 'silenciado_at' => gmdate('c', time() - $dias * 86400),
+        'updated_at' => gmdate('c', time() - $dias * 86400), 'card_atual' => null, 'fluxo_versao_id' => null];
+    $GLOBALS['DB']['po_wa_mensagens'][] = ['wa_id' => $WA, 'direcao' => 'out', 'autor' => 'humano', 'tipo' => 'text',
+        'texto' => 'Oi!', 'ts' => gmdate('c', time() - $dias * 86400)];
+    fx_instala(); ia(null);
+    // a venda exige roteiro ativo no site
+    wa_motor_set_deps(['roteiros' => function () { return array_map(function ($r) { return $r + ['ativo' => true]; }, fx_roteiros()); }]);
+}
+humano_parado(7);
+wa_motor_set_anuncios(['AD1' => 'turquia']);
+$acao = wa_processar(ev('Ola! Gostaria de saber mais sobre o grupo, por favor.', ['ad_id' => 'AD1']));
+ok($acao === 'humano_roteiro_agendado' && $ENVIADAS === [], "pelo anuncio: agendado, nada sai na hora (deu: $acao)");
+$c = conv();
+ok($c['estado'] === 'agendado' && $c['card_atual'] === 'pdf' && $c['roteiro_slug'] === 'turquia' && $c['fluxo_versao_id'] === 'v-triagem',
+   'agendou a porta do atalho de roteiro, com o roteiro do anuncio');
+ok(strtotime($c['agendado_at']) >= time() + 14 * 60, 'espera ao menos 15 min pela equipe');
+
+/* 13b. Pelo nome no texto, sem anuncio */
+humano_parado(7);
+wa_motor_set_anuncios([]);
+ok(wa_processar(ev('quero saber da Turquia com Antalia')) === 'humano_roteiro_agendado', 'roteiro nomeado no texto tambem agenda');
+
+/* 13c. A equipe falou com a pessoa ha pouco: conversa viva, nada muda */
+humano_parado(1);
+wa_motor_set_anuncios(['AD1' => 'turquia']);
+ok(wa_processar(ev('e a Turquia?', ['ad_id' => 'AD1'])) === 'silenciado' && conv()['estado'] === 'humano', 'conversa viva com a equipe fica com a equipe');
+
+/* 13d. Sem roteiro na mensagem: silencio, como sempre */
+humano_parado(7);
+wa_motor_set_anuncios([]);
+ok(wa_processar(ev('bom dia, tudo bem?')) === 'silenciado' && conv()['estado'] === 'humano', 'sem pedido de roteiro, nada muda');
+
+/* 13e. Amigo da agenda comentando a viagem pelo texto: fica com a equipe */
+humano_parado(7);
+$DB['po_wa_agenda'][] = ['wa_id' => $WA, 'acao' => 'nao_atender'];
+wa_motor_set_anuncios([]);
+ok(wa_processar(ev('vi que voces vao pra Turquia com Antalia')) === 'silenciado', 'agenda pessoal, pelo texto: nada');
+
+/* 13f. Se a Lais responde antes dos 15 min, o eco devolve para a equipe */
+humano_parado(7);
+wa_motor_set_anuncios(['AD1' => 'turquia']);
+wa_processar(ev('Ola!', ['ad_id' => 'AD1']));
+ok(conv()['estado'] === 'agendado', 'agendou');
+wa_processar(['tipo' => 'eco', 'wa_id' => $WA, 'wamid' => 'wamid.eco1', 'tipo_msg' => 'text', 'texto' => 'Oi, tudo bem? Te mando o roteiro.']);
+ok(conv()['estado'] === 'humano', 'a Lais respondeu: a apresentacao agendada nao sai');
+
 echo "test-wa-motor-ia OK\n";
