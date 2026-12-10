@@ -275,6 +275,7 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 > venda (pelo anúncio, ou pelo nome no texto fora da agenda pessoal) e está PARADA (equipe sem falar há 3 dias) é agendada na
 > porta do atalho de roteiro (card 026) para 15 min (`WA_HUMANO_ESPERA_MIN`), no horário permitido; se a Laís responde antes,
 > o eco devolve para a equipe e nada sai (`wa_humano_pede_roteiro`). Testes 12 e 13 do `test-wa-motor-ia.php`.
+> **Número dito numa frase na lista (10/12, no ar):** "1 para duas pessoas" foi para a equipe, porque a lista só aceitava o número sozinho ou com marcador ("1.", "1 -"). Agora "o 3", "quero o 2", "opção 1", "2 por favor" valem pela posição (`wa_fluxo_casa_roteiro`); quantidade ("2 pessoas", "3 dias") e faixa ("2 a 3") não. A IA também passa a ver o número de cada viagem na lista. `test-wa-fluxo-roteiros.php`.
 > **Triagem versão 9 (08/12):** card 004 "Atendimento humano" fala em "nossa equipe", não mais no nome da Laís (nenhum
 > texto do fluxo cita o nome dela). v9 = cópia da v8 com só esse texto trocado, conferido por diferença de grafo.
 >

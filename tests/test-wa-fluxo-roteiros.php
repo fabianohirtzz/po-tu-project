@@ -86,6 +86,18 @@ ok(wa_fluxo_casa_roteiro('Roteiro com valores para o Vietna', $slugs, $v) === 'v
 ok(wa_fluxo_casa_roteiro('quero saber do chile', $slugs, $v) === 'chile', 'outra frase, outro roteiro');
 ok(wa_fluxo_casa_roteiro('quero o chile e o vietna', $slugs, $v) === null, 'frase com dois roteiros nao escolhe');
 ok(wa_fluxo_casa_roteiro('qual o valor da viagem', $slugs, $v) === null, 'frase sem roteiro nao escolhe');
+// Caso real 10/12/2026: "1 para duas pessoas" foi para a equipe. Numero na
+// frente seguido de palavra vale pela posicao; quantidade ("2 pessoas") nao.
+ok(wa_fluxo_casa_roteiro('1 para duas pessoas', $slugs, $v) === 'chile', 'numero seguido de frase escolhe pela posicao');
+ok(wa_fluxo_casa_roteiro('2 por favor', $slugs, $v) === 'vietna', 'numero e por favor');
+ok(wa_fluxo_casa_roteiro('o 3', $slugs, $v) === 'peru', 'o 3');
+ok(wa_fluxo_casa_roteiro('Quero o 2', $slugs, $v) === 'vietna', 'quero o 2');
+ok(wa_fluxo_casa_roteiro('opção 1', $slugs, $v) === 'chile', 'opcao 1');
+ok(wa_fluxo_casa_roteiro('número 3, obrigada', $slugs, $v) === 'peru', 'numero 3 com virgula');
+ok(wa_fluxo_casa_roteiro('2 pessoas', $slugs, $v) === null, 'quantidade de pessoas nao e escolha');
+ok(wa_fluxo_casa_roteiro('3 dias', $slugs, $v) === null, 'quantidade de dias nao e escolha');
+ok(wa_fluxo_casa_roteiro('9 para duas pessoas', $slugs, $v) === null, 'numero fora da lista com frase nao escolhe');
+ok(wa_fluxo_casa_roteiro('2 a 3 pessoas', $slugs, $v) === null, 'faixa de numeros nao escolhe');
 // ambiguidade: duas viagens com "tesouros" no nome
 $amb = [['slug'=>'t1','titulo'=>'Tesouros do Oriente','periodo'=>'','ativo'=>true,'status_viagem'=>null],
         ['slug'=>'t2','titulo'=>'Tesouros Asiáticos','periodo'=>'','ativo'=>true,'status_viagem'=>null]];

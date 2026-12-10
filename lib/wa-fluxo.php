@@ -589,6 +589,11 @@ function wa_fluxo_casa_roteiro($resposta, $slugs_enviados, $venda) {
     // Marcador de lista na frente ("2.", "2)", "2 - Chile", a linha copiada
     // inteira): vale pela POSICAO, o sinal mais forte e o que nao escolhe errado.
     if (preg_match('/^\s*(\d{1,3})\s*[.)\-\x{2013}:]/u', $resposta, $m)) $resposta = $m[1];
+    /* Numero dito numa frase (10/12/2026, "1 para duas pessoas" foi para a
+       equipe): "o 3", "quero o 2", "opcao 1", "2 por favor". Vale pela
+       posicao, menos quando o numero e quantidade ("2 pessoas", "3 dias") ou
+       faixa ("2 a 3"): ai segue para o nome e, sem nome, para a IA. */
+    elseif (preg_match('/^\s*(?:(?:quero|escolho|seria)\s+)?(?:(?:o|a)\s+)?(?:(?:op[çc][ãa]o|n[úu]mero|n[º°o]\.?|roteiro|viagem)\s*)?(\d{1,3})(?:\s*[,!]|\s+(?!(?:a|ou|e)\s+\d)(?!(?:pessoas?|adultos?|casais?|dias?|noites?|anos?|meses?|semanas?|crian[çc]as?|vezes|lugares|vagas?)\b)\p{L}|\s*$)/iu', $resposta, $m)) $resposta = $m[1];
     if (preg_match('/^[0-9]+$/', $resposta)) {
         $n = (int) $resposta;
         return ($n >= 1 && $n <= count($slugs_enviados)) ? (string) $slugs_enviados[$n - 1] : null;
@@ -837,7 +842,11 @@ function wa_fluxo_saidas_ia($grafo, $card_id, $ctx, $venda) {
             $slug = (string) ($r['slug'] ?? '');
             if ($slug === '' || $slug === $atual) continue;
             $quando = trim((string) po_quando($r));
-            $out['rot_' . ($i + 1)] = ['descricao' => 'Pede a viagem "' . trim((string) ($r['titulo'] ?? '')) . '"' . ($quando !== '' ? ' (' . $quando . ')' : ''),
+            // Numero da viagem na lista que o cliente viu: sem ele a IA nao liga
+            // "1 para duas pessoas" ao primeiro roteiro da lista.
+            $pos = $tipo === 'roteiros' ? array_search($slug, array_values((array) ($ctx['roteiros_enviados'] ?? [])), true) : false;
+            $num = $pos !== false ? 'número ' . ($pos + 1) . ' da lista, ' : '';
+            $out['rot_' . ($i + 1)] = ['descricao' => 'Pede a viagem ' . $num . '"' . trim((string) ($r['titulo'] ?? '')) . '"' . ($quando !== '' ? ' (' . $quando . ')' : ''),
                                        'card' => $dest_rot, 'roteiro_slug' => $slug];
         }
     }
