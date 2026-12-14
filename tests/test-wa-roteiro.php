@@ -92,6 +92,22 @@ ok(wa_match_roteiros('queria saber do passeio asiatico', $catAsia) === ['tesouro
 // catalogo e nome proprio (India, Turquia, Atacama, Dubai, Japao...), que
 // ninguem pluraliza numa frase real.
 
+// --- anuncio (14/12/2026): o texto da Puglia termina em "peca o roteiro
+// completo", e "completo" casava com "Vietna Completo com Tailandia".
+$catAd = [
+    ['slug' => 'vietna-tailandia', 'titulo' => 'Vietnã Completo com Tailândia'],
+    ['slug' => 'puglia-autentica', 'titulo' => 'Puglia - Itália Autêntica'],
+    ['slug' => 'norte-italiano',   'titulo' => 'Belíssimo Norte Italiano'],
+    ['slug' => 'peru-fascinante',  'titulo' => 'Peru Fascinante'],
+];
+ok(wa_match_roteiros('peça o roteiro completo pelo WhatsApp', $catAd) === [], 'adjetivo do titulo nao escolhe roteiro');
+ok(wa_roteiro_do_anuncio(['headline' => 'Puglia em grupo, saindo de Florianópolis',
+    'body' => 'Conheça a Puglia completa, no sul da Itália. Peça o roteiro completo pelo WhatsApp.'], $catAd) === 'puglia-autentica', 'anuncio da Puglia');
+ok(wa_roteiro_do_anuncio(['headline' => 'Viagem em grupo', 'body' => 'Puglia, Puglia e Puglia: sul da Itália, com uma noite no Vietnã'], $catAd) === 'puglia-autentica', 'mais palavras vence');
+ok(wa_roteiro_do_anuncio(['headline' => 'Viagem em grupo', 'body' => 'Puglia ou Vietnã'], $catAd) === null, 'empate nao escolhe');
+ok(wa_roteiro_do_anuncio(['headline' => 'Vietnã em grupo', 'body' => 'com Puglia de bônus'], $catAd) === 'vietna-tailandia', 'titulo do anuncio vence o corpo');
+ok(wa_roteiro_do_anuncio([], $catAd) === null, 'anuncio vazio');
+
 // --- marcador do link do site tem prioridade e nunca vaza para o cliente
 ok(wa_slug_do_marcador('Quero saber do roteiro [r:turquia]') === 'turquia', 'le o marcador');
 ok(wa_slug_do_marcador('Quero saber do roteiro')             === null,      'sem marcador devolve null');

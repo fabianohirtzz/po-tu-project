@@ -95,6 +95,21 @@ wa_fluxo_executa($g, 'txt', $fone, $c0, 'Marta');
 ok($PAUSAS === [], 'texto nao gera espera')
 ;
 
+/* 3c. Varios roteiros pedidos de uma vez (14/12/2026, "Puglia e Balcas"): um
+   PDF cada, o {roteiro} nomeia todos, e os extras saem do contexto. */
+$ROTEIROS = [$salva[0], ['slug' => 'chile', 'titulo' => 'Chile', 'periodo' => '01/09/27 a 10/09/27', 'pdf_url' => 'https://exemplo/c.pdf'],
+             ['slug' => 'peru', 'titulo' => 'Peru', 'periodo' => '', 'pdf_url' => '']];
+zera(); $PAUSAS = [];
+$r = wa_fluxo_executa($g, 'pdf', $fone, $ct + ['roteiros_extra' => ['chile', 'peru', 'sumiu']], 'Marta');
+ok($r['ok'] === true && $r['wamid'] === 'w4', 'o PDF principal decide o ok');
+ok(count($ENVIADAS) === 3, 'um envio por roteiro (o que saiu do catalogo fica de fora)');
+ok($ENVIADAS[0][1] === 'https://exemplo/t.pdf' && $ENVIADAS[0][2] === 'Segue o Turquia com Antalia, Chile e Peru', 'a legenda principal nomeia todos (veio: ' . $ENVIADAS[0][2] . ')');
+ok($ENVIADAS[1][0] === 'doc' && $ENVIADAS[1][1] === 'https://exemplo/c.pdf' && strpos($ENVIADAS[1][2], 'Chile') === 0, 'o extra vai com o proprio PDF');
+ok($ENVIADAS[2][0] === 'text' && strpos($ENVIADAS[2][1], '/roteiros/peru') !== false, 'extra sem PDF vai pelo link');
+ok($r['ctx']['roteiros_extra'] === [], 'extras saem do contexto depois de enviados');
+ok($PAUSAS === [WA_FLUXO_PAUSA_DOC], 'uma pausa so, depois de todos');
+$ROTEIROS = $salva; zera();
+
 /* 4. pdf sem roteiro: o catalogo VAZIO e o catalogo CHEIO sem o slug sao coisas
    diferentes, e o card tem que separa-las. po_fetch_roteiros devolve [] em erro,
    entao "vazio" tambem e o Supabase fora do ar ou o cache frio: tratar isso como

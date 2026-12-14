@@ -383,17 +383,21 @@ function wa_fluxo_atalho($grafo, $card, $texto_cru, $ctx) {
         if (!is_string($d) || $d === '' || !isset($grafo['cards'][$d])) continue;
 
         $achou = ['card' => $d, 'tipo' => $a['tipo'], 'saudacao' => $a['saudacao'],
-                  'roteiro_slug' => null, 'destino_nome' => null];
+                  'roteiro_slug' => null, 'destino_nome' => null, 'roteiros_extra' => []];
 
         if ($a['tipo'] === 'palavras') {
             if (!$a['palavras']) continue;
             if (!wa_fluxo_porta_casa($texto_cru, implode(',', $a['palavras']))) continue;
             return $achou;
         }
+        /* Mais de um roteiro na frase (14/12/2026: "Puglia e Balcas" foi para a
+           equipe): ate WA_FLUXO_MAX_PDFS, o primeiro (na ordem da lista) e o
+           roteiro da conversa e os outros vao junto no card de PDF. */
         if ($a['tipo'] === 'roteiro') {
-            $slug = wa_roteiro_unico($texto_cru, wa_fluxo_roteiros_venda(wa_fl_call('roteiros')));
-            if ($slug === null) continue;
-            $achou['roteiro_slug'] = $slug;
+            $achados = wa_match_roteiros($texto_cru, wa_fluxo_roteiros_venda(wa_fl_call('roteiros')));
+            if (!$achados || count($achados) > WA_FLUXO_MAX_PDFS) continue;
+            $achou['roteiro_slug'] = (string) $achados[0];
+            $achou['roteiros_extra'] = array_map('strval', array_slice($achados, 1));
             return $achou;
         }
         if ($a['tipo'] === 'destino') {
@@ -440,7 +444,7 @@ function wa_fluxo_atalho_slug($grafo, $card, $slug) {
         $d = $a['destino'];
         if (!is_string($d) || $d === '' || !isset($grafo['cards'][$d])) continue;
         $achou = ['card' => $d, 'tipo' => $a['tipo'], 'saudacao' => $a['saudacao'],
-                  'roteiro_slug' => $slug, 'destino_nome' => null];
+                  'roteiro_slug' => $slug, 'destino_nome' => null, 'roteiros_extra' => []];
         if ($a['tipo'] === 'roteiro') {
             if (in_array($slug, array_column(wa_fluxo_roteiros_venda(wa_fl_call('roteiros')), 'slug'), true)) return $achou;
         } elseif ($a['tipo'] === 'encerrado') {
@@ -463,6 +467,11 @@ function wa_fluxo_atalho_slug($grafo, $card, $slug) {
    Teto de respostas fora do esperado (texto, audio, botao antigo) antes de
    o robo desistir e chamar a dona. Com 2, a terceira vai para o humano. */
 const WA_FLUXO_MAX_TENTATIVAS = 2;
+
+/* Quantos roteiros o cliente pode pedir de uma vez ("Puglia e Balcas", "2 e
+   4"): cada um vira um PDF. Acima disso a frase e ambigua demais e segue para
+   a IA, que oferece a lista. */
+const WA_FLUXO_MAX_PDFS = 3;
 
 /* Teto de cards executados por mensagem. Cards que nao esperam encadeiam
    (texto, marca, pdf, salto de fluxo), e um grafo mal desenhado pode girar
@@ -625,6 +634,34 @@ function wa_fluxo_casa_roteiro($resposta, $slugs_enviados, $venda) {
     return null;
 }
 
+/* Dois ou tres roteiros da lista numa resposta so (14/12/2026): "2 e 4",
+   "Qual o valor do roteiro 1 e roteiro3 ?", "Puglia e Balcas". Devolve a
+   lista de slugs (na ordem dita) ou null. Numero de quantidade ("2 pessoas"),
+   de data ("21/04") ou de hora nao conta. Pura. */
+function wa_fluxo_casa_roteiros($resposta, $slugs_enviados, $venda) {
+    $resposta = trim((string) $resposta);
+    if ($resposta === '') return null;
+    $slugs_enviados = array_values((array) $slugs_enviados);
+    preg_match_all('/(?<![\d\/:])(\d{1,2})(?![\d\/:])(?!\s*(?:pessoas?|adultos?|casais?|dias?|noites?|anos?|meses?|semanas?|crian[çc]as?|vezes|lugares|vagas?|h\b|horas?|reais|mil)\b)/iu',
+        $resposta, $m);
+    $nums = array_values(array_unique(array_map('intval', $m[1])));
+    if (count($nums) >= 2) {
+        if (count($nums) > WA_FLUXO_MAX_PDFS) return null;
+        $out = [];
+        foreach ($nums as $n) {
+            if ($n < 1 || $n > count($slugs_enviados)) return null;
+            $out[] = (string) $slugs_enviados[$n - 1];
+        }
+        return $out;
+    }
+    if ($nums) return null;
+    $na_lista = array_values(array_filter((array) $venda, function ($r) use ($slugs_enviados) {
+        return in_array((string) ($r['slug'] ?? ''), $slugs_enviados, true);
+    }));
+    $achados = wa_match_roteiros($resposta, $na_lista);
+    return (count($achados) >= 2 && count($achados) <= WA_FLUXO_MAX_PDFS) ? array_map('strval', $achados) : null;
+}
+
 /* Retorna ['card' => ?string, 'ctx' => array, 'motivo' => string].
    motivo: opcao | escolheu | fallback | socorro | invalido | ir_para_fluxo
    mais dois que nomeiam os "sem proximo" que, sem nome, seriam um null mudo:
@@ -693,6 +730,12 @@ function wa_fluxo_proximo($grafo, $card_id, $resposta, $ctx, $texto_cru = '') {
             $certo['roteiro_slug'] = $slug;
             return ['card' => $card['proximo'], 'ctx' => $certo, 'motivo' => 'escolheu'];
         }
+        $varios = $slug === null ? wa_fluxo_casa_roteiros($resposta, $enviados, $venda) : null;
+        if ($varios !== null && $existe($card['proximo'] ?? null)) {
+            $certo['roteiro_slug'] = $varios[0];
+            $certo['roteiros_extra'] = array_slice($varios, 1);
+            return ['card' => $card['proximo'], 'ctx' => $certo, 'motivo' => 'escolheu'];
+        }
     } elseif ($tipo === 'lista' && ($card['config']['fonte'] ?? null) === 'roteiros') {
         if ($resposta !== '' && $existe($card['proximo'] ?? null)) {
             $certo['roteiro_slug'] = $resposta;
@@ -726,6 +769,7 @@ function wa_fluxo_proximo($grafo, $card_id, $resposta, $ctx, $texto_cru = '') {
         $novo = $certo;
         if ($at['roteiro_slug'] !== null) $novo['roteiro_slug'] = $at['roteiro_slug'];
         if ($at['destino_nome'] !== null) $novo['destino_nome'] = $at['destino_nome'];
+        if (!empty($at['roteiros_extra'])) $novo['roteiros_extra'] = $at['roteiros_extra'];
         /* `atalho_tipo` e o unico campo desta funcao que nao decide rota: ele
            diz QUAL dos tres casou. O motivo 'atalho' ja carrega metade da
            informacao, e sem a outra metade o simulador teria de reperguntar
@@ -942,6 +986,60 @@ function wa_fluxo_interpreta($grafo, $card_id, $ev, $ctx) {
     return ['card' => $saidas[$k]['card'], 'ctx' => $novo, 'motivo' => 'ia', 'saida' => $k];
 }
 
+/* O card da LISTA de viagens que um card oferece num botao ("Conhecer as
+   viagens" -> "Qual viagem?"). null se nenhum botao leva a uma lista. */
+function wa_fluxo_opcao_lista($grafo, $card_id) {
+    $card = $grafo['cards'][$card_id] ?? [];
+    $ops = $card['opcoes'] ?? ($card['config']['opcoes'] ?? []);
+    foreach ((array) $ops as $op) {
+        $d = (string) ($op['destino'] ?? '');
+        if (in_array($grafo['cards'][$d]['tipo'] ?? '', ['roteiros', 'lista'], true)) return $d;
+    }
+    return null;
+}
+
+/* A PERGUNTA a que a pessoa responde quando volta depois do fim (14/12/2026).
+   A conversa encerrada fica no card onde terminou: o "Ultimo lembrete" (o
+   sem_resposta da qualificacao), a despedida de quem esta avaliando, ou o
+   proprio card que espera. Devolve o card que espera cuja pergunta levou ate
+   ali: o proprio, o que tem $card_id como sem_resposta, ou o que tem um botao
+   ou atalho para ele. null se nenhum. Pura. */
+function wa_fluxo_card_da_pergunta($grafo, $card_id) {
+    $cards = (array) ($grafo['cards'] ?? []);
+    if ($card_id === '' || !isset($cards[$card_id])) return null;
+    if (in_array($cards[$card_id]['tipo'] ?? '', WA_CARD_ESPERA, true)) return (string) $card_id;
+    foreach ($cards as $id => $c) {
+        if (in_array($c['tipo'] ?? '', WA_CARD_ESPERA, true) && (string) ($c['sem_resposta'] ?? '') === (string) $card_id) return (string) $id;
+    }
+    foreach ($cards as $id => $c) {
+        if (!in_array($c['tipo'] ?? '', WA_CARD_ESPERA, true)) continue;
+        foreach ((array) ($c['opcoes'] ?? []) as $o) if ((string) ($o['destino'] ?? '') === (string) $card_id) return (string) $id;
+        foreach (wa_atalhos_do_card($c) as $a) if ((string) $a['destino'] === (string) $card_id) return (string) $id;
+    }
+    return null;
+}
+
+/* PEDE INFORMACAO SEM NOMEAR VIAGEM? (14/12/2026) Pura. Casos reais que foram
+   para a equipe ou receberam so o menu: "Gostaria de informacoes.", "Valor da
+   viagem", "Tenho interesse passe valores", "Procuro informacion", "Mais info
+   gostaria do roteiro e orcamento". Mensagem longa (mais de 25 palavras) nao
+   e pedido generico: e assunto proprio, e quem decide e a IA. */
+const WA_PEDE_INFO = ['informac', 'info', 'infos', 'valor', 'valores', 'preco', 'precos', 'orcamento', 'orcamentos',
+    'roteiro', 'roteiros', 'detalhe', 'detalhes', 'interesse', 'interessad', 'pacote', 'pacotes', 'programacao',
+    'quanto custa', 'quanto fica', 'quanto sai', 'saber mais', 'mais sobre', 'proximas viagens', 'proximos roteiros',
+    'quais viagens', 'quais roteiros', 'tem viagem', 'tem viagens', 'tabela', 'condicoes', 'custo', 'investimento'];
+function wa_pede_info($texto) {
+    $t = trim(wa_normaliza((string) $texto));
+    if ($t === '') return false;
+    $pal = explode(' ', preg_replace('/\s+/', ' ', $t));
+    if (count($pal) > 25) return false;
+    $t = ' ' . implode(' ', $pal) . ' ';
+    foreach (WA_PEDE_INFO as $p) {
+        if (strpos($p, ' ') !== false ? strpos($t, ' ' . $p . ' ') !== false : (bool) preg_match('/ ' . $p . '[a-z]* /', $t)) return true;
+    }
+    return false;
+}
+
 /* O roteador que o motor e o simulador usam: o de sempre, e a IA onde ele so
    tinha palpite. Clique nunca vai a IA (o id do botao ja e a escolha, e um
    clique antigo tem que continuar sendo ignorado pelo motor). */
@@ -952,6 +1050,18 @@ function wa_fluxo_proximo_ia($grafo, $card_id, $resposta, $ctx, $texto_cru, $ev)
     $certeiro = ((string) $resposta !== '' && in_array($p['motivo'] ?? '', ['opcao', 'escolheu'], true))
         || (($p['motivo'] ?? '') === 'atalho' && ($p['atalho_tipo'] ?? '') !== 'palavras');
     if ($certeiro) return $p;
+    /* Pedido generico de informacao num card que oferece a lista de viagens
+       (14/12/2026: "Valor da viagem" nas boas-vindas foi para a equipe, e o
+       toque em "Conhecer as viagens" depois disso ja nao era ouvido). Sem
+       viagem na conversa, segue o botao da lista. */
+    $lista = wa_fluxo_opcao_lista($grafo, $card_id);
+    // Atalho de palavras da cliente ("falar com alguem") e escolha dela: vence.
+    if ($lista !== null && ($p['motivo'] ?? '') !== 'atalho' && trim((string) ($ctx['roteiro_slug'] ?? '')) === ''
+        && wa_pede_info($texto_cru)) {
+        return ['card' => $lista, 'motivo' => 'opcao', 'saida' => 'info',
+                'ctx' => ['roteiro_slug' => null, 'destino_nome' => $ctx['destino_nome'] ?? null, 'tentativas' => 0,
+                          'roteiros_enviados' => (array) ($ctx['roteiros_enviados'] ?? [])]];
+    }
     return wa_fluxo_interpreta($grafo, $card_id, $ev, $ctx) ?? $p;
 }
 
@@ -1809,7 +1919,19 @@ function wa_fluxo_executa($grafo, $card_id, $wa_id, $ctx, $nome) {
         if ($titulo !== '') $ctx['destino_nome'] = wa_destino_unico($titulo, (array) wa_fl_call('destinos')) ?? $titulo;
     }
 
-    $corpo = wa_fluxo_texto((string) ($card['texto'] ?? ''), wa_fluxo_vars_do_roteiro($roteiro, $nome, $ctx));
+    $vars = wa_fluxo_vars_do_roteiro($roteiro, $nome, $ctx);
+    /* Pediu mais de um roteiro: {roteiro} nomeia todos ("Puglia e Balcas"). */
+    $extras = [];
+    foreach ((array) ($ctx['roteiros_extra'] ?? []) as $s) {
+        $r = wa_acha_roteiro((string) $s, $roteiros());
+        if ($r !== null && (string) $r['slug'] !== $slug) $extras[] = $r;
+    }
+    if ($roteiro !== null && $extras) {
+        $nomes = array_map(function ($r) { return trim((string) ($r['titulo'] ?? '')); }, array_merge([$roteiro], $extras));
+        $ultimo = array_pop($nomes);
+        $vars['roteiro'] = wa_fluxo_corta(implode(', ', $nomes) . ' e ' . $ultimo, 2 * WA_FLUXO_VAR_MAX['roteiro']);
+    }
+    $corpo = wa_fluxo_texto((string) ($card['texto'] ?? ''), $vars);
     $vazio = trim($corpo) === '';
 
     // Registra a saida (o log que separa o eco do robo do eco da dona) e
@@ -1928,6 +2050,25 @@ function wa_fluxo_executa($grafo, $card_id, $wa_id, $ctx, $nome) {
             return $saiu(wa_fl_call('send_text', $wa_id, $texto), 'text', $texto, false);
         }
         $envio = wa_fl_call('send_doc', $wa_id, $roteiro['pdf_url'], wa_fluxo_nome_pdf($roteiro, $slug), $corpo);
+        /* Os outros roteiros que a pessoa pediu na mesma frase: um PDF cada,
+           com o nome e a data na legenda. Falha de um extra nao derruba a
+           conversa (o principal ja saiu); fica no log. Depois de enviados,
+           saem do contexto para nunca serem mandados de novo. */
+        if ($extras && !empty($envio['ok']) && !empty($envio['wamid'])) {
+            wa_registra_saida($wa_id, $envio, 'document', $corpo);
+            foreach ($extras as $r) {
+                $quando = trim((string) po_quando($r));
+                $leg = trim((string) $r['titulo']) . ($quando !== '' ? ' (' . $quando . ')' : '');
+                $e = empty($r['pdf_url'])
+                    ? wa_fl_call('send_text', $wa_id, $leg . "\n\n" . WA_SITE . '/roteiros/' . $r['slug'])
+                    : wa_fl_call('send_doc', $wa_id, $r['pdf_url'], wa_fluxo_nome_pdf($r, (string) $r['slug']), $leg);
+                wa_registra_saida($wa_id, $e, empty($r['pdf_url']) ? 'text' : 'document', $leg);
+                if (empty($e['ok'])) error_log('wa_fluxo_executa: PDF extra nao saiu (' . $r['slug'] . ') | ' . $wa_id);
+            }
+            $ctx['roteiros_extra'] = [];
+            wa_fl_call('pausa', WA_FLUXO_PAUSA_DOC);
+            return $res(true, ['wamid' => $envio['wamid'], 'espera' => false]);
+        }
         if (!empty($envio['ok'])) wa_fl_call('pausa', WA_FLUXO_PAUSA_DOC);
         return $saiu($envio, 'document', $corpo, false);
 

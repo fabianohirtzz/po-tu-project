@@ -122,8 +122,12 @@ ok(($r['ctx']['tentativas'] ?? 0) === 0,
 /* ---------- Review Focus 1: ambiguidade nao dispara atalho ---------- */
 $r = rota($g, 'bv', '', $ctx0, 'quero italia e egito');
 ok($r['motivo'] === 'fallback', 'dois destinos na frase nao disparam o atalho de destino');
+/* Dois roteiros (14/12/2026): o atalho dispara com os dois, o segundo vai em
+   roteiros_extra (um PDF cada). */
 $r = rota($g, 'bv', '', $ctx0, 'quero turquia e chile');
-ok($r['motivo'] === 'fallback', 'dois roteiros na frase tambem nao');
+$dois = array_merge([$r['ctx']['roteiro_slug'] ?? null], (array) ($r['ctx']['roteiros_extra'] ?? []));
+sort($dois);
+ok($r['motivo'] === 'atalho' && $dois === ['chile-e-deserto-do-atacama', 'turquia'], 'dois roteiros na frase: os dois seguem');
 
 /* ---------- card sem atalho se comporta exatamente como antes ---------- */
 $r = rota($g, 'sem', '', $ctx0, 'quero a turquia');

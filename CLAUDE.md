@@ -276,6 +276,18 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 > porta do atalho de roteiro (card 026) para 15 min (`WA_HUMANO_ESPERA_MIN`), no horário permitido; se a Laís responde antes,
 > o eco devolve para a equipe e nada sai (`wa_humano_pede_roteiro`). Testes 12 e 13 do `test-wa-motor-ia.php`.
 > **Número dito numa frase na lista (10/12, no ar):** "1 para duas pessoas" foi para a equipe, porque a lista só aceitava o número sozinho ou com marcador ("1.", "1 -"). Agora "o 3", "quero o 2", "opção 1", "2 por favor" valem pela posição (`wa_fluxo_casa_roteiro`); quantidade ("2 pessoas", "3 dias") e faixa ("2 a 3") não. A IA também passa a ver o número de cada viagem na lista. `test-wa-fluxo-roteiros.php`.
+> **REVISÃO DAS 130 CONVERSAS DESDE 08/12 (14/12, no ar, sem versão nova de fluxo):** (1) **anúncio da Puglia** caía no menu:
+> o texto termina em "peça o roteiro completo" e "completo" casava com "Vietnã Completo". Adjetivos de título viraram palavra vazia e
+> `wa_roteiro_do_anuncio` tenta o TÍTULO do anúncio antes do corpo, e no empate vence quem casa mais palavras. O ad
+> `52513087401381` já foi mapeado à mão em `po_wa_anuncios`. (2) **Pedido genérico** ("Gostaria de informações", "Valor da viagem",
+> "Procuro información") vai para a LISTA (`wa_pede_info`), no primeiro contato e no card de boas-vindas; com anúncio conhecido, o
+> roteiro do anúncio. (3) **Vários roteiros** ("Puglia e Balcãs", "2 e 4", até 3): um PDF cada, `{roteiro}` nomeia todos; coluna
+> `po_wa_conversas.roteiros_extra` (migration `2026-12-14-conversa-roteiros-extra.sql`, **rodada**). (4) **Botão antigo depois do fim**
+> segue o botão. (5) **Resposta à pergunta de antes** até 3 dias depois do fim ("a data não coincide com minhas férias") é lida na
+> pergunta que ficou aberta (`wa_fluxo_card_da_pergunta`). (6) **Rajada do 1º contato** com roteiro chegando atrás do menu refaz a porta.
+> (7) **Resposta automática de empresa** não recebe resposta nem vira ficha (`wa_resposta_automatica`). IA: "só tem essa data?" é
+> outras datas; "achei caro" é equipe. **Pendente da cliente:** o card 004 começa com "Perfeito!", que soa mal para quem diz que
+> achou caro; trocar o texto na aba Fluxo e publicar.
 > **Triagem versão 9 (08/12):** card 004 "Atendimento humano" fala em "nossa equipe", não mais no nome da Laís (nenhum
 > texto do fluxo cita o nome dela). v9 = cópia da v8 com só esse texto trocado, conferido por diferença de grafo.
 >

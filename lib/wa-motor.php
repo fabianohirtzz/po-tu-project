@@ -521,29 +521,52 @@ function wa_parece_lead($ev, $destinos, $roteiros, $ia = null) {
 /* Janela da conversa "recente" (08/12/2026): sem boas-vindas de novo, e a
    viagem de antes vale como contexto para a IA. */
 const WA_RECENTE_SEG = 86400;
+/* Ate quando a resposta a pergunta de antes ainda e lida nela (14/12/2026). */
+const WA_RETOMA_SEG = 259200;   // 3 dias
+
+/* A mensagem que chegou ANTES da pergunta atual e uma rajada do primeiro
+   contato que nomeia um roteiro? (ver wa_processar_evento) */
+function wa_rajada_com_roteiro($conv, $ev, $texto, $desde) {
+    if (($conv['estado'] ?? '') !== 'aguardando' || $desde < time() - 120) return false;
+    $versao_id = (string) ($conv['fluxo_versao_id'] ?? '');
+    $grafo = $versao_id !== '' ? wa_fluxo_grafo($versao_id) : null;
+    if (!is_array($grafo) || (string) ($conv['card_atual'] ?? '') !== (string) ($grafo['inicial'] ?? '')) return false;
+    if (wa_slug_do_anuncio($ev) !== null) return true;
+    return trim((string) $texto) !== '' && (bool) wa_match_roteiros($texto, wa_fluxo_roteiros_venda((array) wa_call('roteiros')));
+}
+
+/* RESPOSTA AUTOMATICA DE EMPRESA (14/12/2026). "Essa e uma mensagem
+   automatica", "Agradecemos o seu contato, responderemos em breve": o robo
+   respondia a outro robo. Pura. */
+const WA_AUTOMATICA = ['mensagem automatica', 'resposta automatica', 'agradece o contato', 'agradece seu contato',
+    'agradece o seu contato', 'agradecemos o seu contato', 'agradecemos seu contato', 'agradecemos o contato',
+    'agradecemos pelo contato', 'agradece pelo contato', 'obrigado pelo contato com', 'obrigada pelo contato com',
+    'responderemos em breve', 'retornaremos em breve', 'em breve retornaremos', 'retornaremos o mais breve',
+    'retornaremos assim que', 'estamos fora do horario', 'fora do nosso horario', 'fora do horario de atendimento',
+    'nosso horario de atendimento e', 'recebemos sua mensagem', 'recebemos a sua mensagem',
+    'nao conseguimos atender sua ligacao', 'no momento nao podemos atender', 'estamos ausentes',
+    'seu atendimento foi finalizado', 'digite de 0 a 10', 'nao realizamos atendimento por este numero',
+    'sua mensagem sera registrada'];
+function wa_resposta_automatica($texto) {
+    $t = ' ' . trim(preg_replace('/\s+/', ' ', wa_normaliza((string) $texto))) . ' ';
+    if (trim($t) === '') return false;
+    foreach (WA_AUTOMATICA as $f) if (strpos($t, ' ' . $f . ' ') !== false) return true;
+    return false;
+}
 
 /* O contexto de roteamento a partir da conversa gravada. Um lugar so: a
    retomada do card e a pausa (agendado) leem a mesma coisa. */
 function wa_ctx_da_conversa($conv) {
     $ctx = ['roteiro_slug' => $conv['roteiro_slug'] ?? null, 'tentativas' => (int) ($conv['tentativas'] ?? 0),
             'destino_nome' => $conv['destino_nome'] ?? null,
-            'roteiros_enviados' => is_array($conv['roteiros_enviados'] ?? null) ? $conv['roteiros_enviados'] : []];
+            'roteiros_enviados' => is_array($conv['roteiros_enviados'] ?? null) ? $conv['roteiros_enviados'] : [],
+            'roteiros_extra' => is_array($conv['roteiros_extra'] ?? null) ? $conv['roteiros_extra'] : []];
     return $ctx;
 }
 
 /* A saudacao de um atalho do card inicial: o primeiro do tipo, ou o de indice
    $i. Vazia quando nao ha. */
-/* O card da LISTA de viagens que um card oferece num botao ("Conhecer as
-   viagens" -> "Qual viagem?"). null se nenhum botao leva a uma lista. */
-function wa_fluxo_opcao_lista($grafo, $card_id) {
-    $card = $grafo['cards'][$card_id] ?? [];
-    $ops = $card['opcoes'] ?? ($card['config']['opcoes'] ?? []);
-    foreach ((array) $ops as $op) {
-        $d = (string) ($op['destino'] ?? '');
-        if (in_array($grafo['cards'][$d]['tipo'] ?? '', ['roteiros', 'lista'], true)) return $d;
-    }
-    return null;
-}
+/* wa_fluxo_opcao_lista mora em lib/wa-fluxo.php desde 14/12/2026 (o roteador usa). */
 
 function wa_saudacao_atalho($card, $tipo, $i = null) {
     foreach (wa_atalhos_do_card($card) as $k => $a) {
@@ -639,6 +662,12 @@ function wa_processar_evento($ev) {
         return 'opt_out';
     }
 
+    /* Resposta automatica de outra empresa: o robo nao responde a robo, nem
+       cria ficha. Lead de anuncio nunca chega assim. */
+    if ($ev['tipo'] === 'mensagem' && empty($ev['ad_id']) && wa_resposta_automatica($texto)) {
+        return 'automatica';
+    }
+
     /* ----- mensagem do cliente ----- */
     $conv = wa_conversa($wa_id);
     /* Conversa com o robo nas ultimas 24h (08/12/2026): quem volta a escrever
@@ -670,9 +699,19 @@ function wa_processar_evento($ev) {
        a do WhatsApp (quando a pessoa enviou), e aguardando_desde e gravado
        logo depois de a pergunta sair. Vem antes do reinicio do lembrete, que
        reescreve aguardando_desde. */
+    $refaz_porta = false;
     if (in_array($conv['estado'] ?? '', ['aguardando', 'agendado'], true) && !empty($conv['aguardando_desde']) && !empty($ev['ts'])) {
         $desde = strtotime((string) $conv['aguardando_desde']);
-        if ($desde !== false && (int) $ev['ts'] < $desde) return 'antes_da_pergunta';
+        if ($desde !== false && (int) $ev['ts'] < $desde) {
+            /* Excecao (14/12/2026): rajada no PRIMEIRO contato. Um `unsupported`
+               do anuncio chegou junto com "Gostaria de informacoes sobre o grupo
+               para o Vietna"; o robo respondeu o ilegivel com o menu e o texto
+               de verdade foi descartado aqui. Se a conversa esta parada nas
+               boas-vindas ha menos de 2 minutos e a mensagem de tras nomeia um
+               roteiro (ou veio de anuncio conhecido), ela refaz a porta. */
+            if (!wa_rajada_com_roteiro($conv, $ev, $texto, $desde)) return 'antes_da_pergunta';
+            $refaz_porta = true;
+        }
     }
 
     /* CONVERSA AGENDADA (07/12/2026): o PDF ja saiu e a pergunta de
@@ -856,7 +895,7 @@ function wa_processar_evento($ev) {
        sendo aguardado, por isso o estado nao e 'aguardando': a varredura de
        timeout trataria como "o cliente calou"). */
     $estado  = $conv['estado'] ?? '';
-    $retoma = in_array($estado, ['aguardando', 'novo'], true) && !empty($conv['card_atual']);
+    $retoma = !$refaz_porta && in_array($estado, ['aguardando', 'novo'], true) && !empty($conv['card_atual']);
 
     /* ----- conversa com ponto marcado -----
        Duas situacoes: aguardando a resposta de um card que espera, ou cadeia
@@ -974,6 +1013,23 @@ function wa_processar_evento($ev) {
     $slug = wa_slug_do_anuncio($ev);
     $ctx_novo = ['roteiro_slug' => $slug, 'tentativas' => 0];
 
+    /* CLIQUE NUM BOTAO DEPOIS DO FIM (14/12/2026). "Conhecer as viagens" ou
+       "Estou avaliando" tocado numa mensagem antiga, com a conversa ja
+       encerrada, recebia as boas-vindas de novo. O botao ainda diz o que a
+       pessoa quer: segue o destino dele, com a viagem daquela conversa. */
+    $clique_porta = in_array($ev['tipo_msg'] ?? '', ['button_reply', 'list_reply'], true);
+    if ($clique_porta && $conv && trim($texto) !== '') {
+        foreach ($grafo['cards'] as $c) {
+            foreach ((array) ($c['opcoes'] ?? []) as $o) {
+                $d = (string) ($o['destino'] ?? '');
+                if ((string) ($o['id'] ?? '') !== trim($texto) || !isset($grafo['cards'][$d])) continue;
+                $ctx_c = $ctx_novo;
+                if ($slug === null && !empty($conv['roteiro_slug'])) $ctx_c['roteiro_slug'] = $conv['roteiro_slug'];
+                return wa_fluxo_percorre($wa_id, $nome, $grafo, $versao_id, $d, $ctx_c, true);
+            }
+        }
+    }
+
     /* PONTO 1: a PRIMEIRA frase da conversa passa pelos atalhos do card
        inicial, e pode entrar no fluxo pelo destino do atalho em vez do card
        inicial. O ponto 2 (conversa parada num card que espera) e roteado por
@@ -1014,6 +1070,43 @@ function wa_processar_evento($ev) {
        saudacao do atalho de roteiro. Anuncio conhecido ja decidiu acima.
        A regra da rajada (texto chegando atras do ilegivel) vem antes, entao
        aqui so chega o ilegivel que ficou sozinho. */
+    /* VOLTOU RESPONDENDO A PERGUNTA DE ANTES (14/12/2026). A conversa sobre
+       uma viagem terminou (ultimo lembrete, "estou avaliando") e a pessoa volta
+       com "consegui ler sim, mas a data nao coincide com minhas ferias": era a
+       resposta da pergunta da data, e ela recebia as boas-vindas. Ate
+       WA_RETOMA_SEG depois, a mensagem e lida NA pergunta que ficou aberta,
+       com a viagem de antes. Nome de outra viagem ja decidiu acima. */
+    if ($at === null && $conv && !$clique_porta && trim((string) ($conv['roteiro_slug'] ?? '')) !== ''
+        && !empty($conv['updated_at']) && strtotime((string) $conv['updated_at']) > time() - WA_RETOMA_SEG) {
+        $w = wa_fluxo_card_da_pergunta($grafo, (string) ($conv['card_atual'] ?? ''));
+        if ($w !== null && $w !== $inicial) {
+            $ctx_r = wa_ctx_da_conversa($conv);
+            $ctx_r['tentativas'] = 0;
+            $ctx_r['roteiros_extra'] = [];
+            $ctx_r['pdf_lembrete'] = wa_pdf_lembrete_pode($wa_id, $conv);
+            $ia = wa_fluxo_interpreta($grafo, $w, $ev, $ctx_r);
+            if ($ia !== null) {
+                if ($ia['motivo'] === 'cortesia') return 'agradeceu';
+                if ($ia['motivo'] === 'material') return wa_lembra_pdf($wa_id);
+                if (is_string($ia['card']) && isset($grafo['cards'][$ia['card']])) {
+                    return wa_fluxo_percorre($wa_id, $nome, $grafo, $versao_id, $ia['card'], $ia['ctx'], true);
+                }
+            }
+        }
+    }
+    /* PEDIDO GENERICO DE INFORMACAO (14/12/2026). "Gostaria de informacoes.",
+       "Valor da viagem", "Tenho interesse passe valores", "Procuro informacion"
+       iam para a equipe ou recebiam o menu, e o lead sumia. Quem pede
+       informacao sem nomear viagem recebe a lista de viagens (o anuncio
+       conhecido ja decidiu acima). Quem falou com o robo nas ultimas 24h sobre
+       uma viagem segue para a IA, que tem a viagem de antes no contexto. */
+    if ($at === null && wa_pede_info($texto_atalho) && !($recente && !empty($conv['roteiro_slug']))) {
+        $lista = wa_fluxo_opcao_lista($grafo, $inicial);
+        if ($lista !== null) {
+            $at = ['card' => $lista, 'tipo' => 'info', 'roteiro_slug' => null, 'destino_nome' => null,
+                   'saudacao' => wa_saudacao_atalho($grafo['cards'][$inicial], 'roteiro')];
+        }
+    }
     if ($at === null && ($ev['tipo_msg'] ?? '') === 'unsupported' && trim((string) $texto_atalho) === '') {
         $lista = wa_fluxo_opcao_lista($grafo, $inicial);
         if ($lista !== null) {
@@ -1072,6 +1165,7 @@ function wa_processar_evento($ev) {
            pessoa acabou de dizer de qual viagem quer falar. */
         if ($at['roteiro_slug'] !== null)  $ctx_novo['roteiro_slug']  = $at['roteiro_slug'];
         if ($at['destino_nome'] !== null)  $ctx_novo['destino_nome']  = $at['destino_nome'];
+        if (!empty($at['roteiros_extra'])) $ctx_novo['roteiros_extra'] = $at['roteiros_extra'];
         return wa_fluxo_percorre($wa_id, $nome, $grafo, $versao_id, $at['card'], $ctx_novo, true);
     }
 
@@ -1108,7 +1202,9 @@ function wa_slug_do_anuncio($ev) {
     }
     if ($slug === null && trim((string) ($ev['anuncio_texto'] ?? '')) !== '') {
         $no_site = array_values(array_filter((array) wa_call('roteiros'), 'wa_fluxo_roteiro_no_site'));
-        $slug = wa_roteiro_unico((string) $ev['anuncio_texto'], $no_site);
+        // Sem o referral separado (eventos antigos, testes), o texto inteiro vale como corpo.
+        $anuncio = is_array($ev['anuncio'] ?? null) && $ev['anuncio'] ? $ev['anuncio'] : ['body' => (string) $ev['anuncio_texto']];
+        $slug = wa_roteiro_do_anuncio($anuncio, $no_site);
         if ($slug !== null) {
             wa_call('insert', 'po_wa_anuncios', ['ad_id' => (string) $ev['ad_id'], 'roteiro_slug' => $slug,
                 'rotulo' => mb_substr((string) $ev['anuncio_texto'], 0, 120)]);
@@ -1279,6 +1375,7 @@ function wa_fluxo_percorre($wa_id, $nome, $grafo, $versao_id, $card, $ctx, $esta
                 'roteiro_slug' => $ctx['roteiro_slug'] ?? null,
                 'destino_nome' => $ctx['destino_nome'] ?? null,
                 'roteiros_enviados' => array_values((array) ($ctx['roteiros_enviados'] ?? [])),
+                'roteiros_extra'    => array_values((array) ($ctx['roteiros_extra'] ?? [])),
                 'lembrete_at'  => null,
                 'estado'       => 'agendado',
                 'agendado_at'  => gmdate('c', $quando),
@@ -1297,6 +1394,7 @@ function wa_fluxo_percorre($wa_id, $nome, $grafo, $versao_id, $card, $ctx, $esta
             'roteiro_slug' => $ctx['roteiro_slug'] ?? null,
             'destino_nome' => $ctx['destino_nome'] ?? null,
             'roteiros_enviados' => array_values((array) ($ctx['roteiros_enviados'] ?? [])),
+            'roteiros_extra'    => array_values((array) ($ctx['roteiros_extra'] ?? [])),
             'lembrete_at'  => null,
         ];
         if ($estampar) $grava['fluxo_versao_id'] = $versao_id;

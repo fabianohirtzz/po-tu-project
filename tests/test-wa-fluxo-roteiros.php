@@ -86,6 +86,15 @@ ok(wa_fluxo_casa_roteiro('Roteiro com valores para o Vietna', $slugs, $v) === 'v
 ok(wa_fluxo_casa_roteiro('quero saber do chile', $slugs, $v) === 'chile', 'outra frase, outro roteiro');
 ok(wa_fluxo_casa_roteiro('quero o chile e o vietna', $slugs, $v) === null, 'frase com dois roteiros nao escolhe');
 ok(wa_fluxo_casa_roteiro('qual o valor da viagem', $slugs, $v) === null, 'frase sem roteiro nao escolhe');
+// Varios roteiros numa resposta (14/12/2026): "2 e 4", "roteiro 1 e roteiro3".
+ok(wa_fluxo_casa_roteiros('1 e 3', $slugs, $v) === ['chile', 'peru'], 'dois numeros');
+ok(wa_fluxo_casa_roteiros('Qual o valor do roteiro 1 e roteiro3 ?', $slugs, $v) === ['chile', 'peru'], 'numeros numa pergunta');
+ok(wa_fluxo_casa_roteiros('2, 3', $slugs, $v) === ['vietna', 'peru'], 'numeros com virgula');
+ok(wa_fluxo_casa_roteiros('quero o chile e o vietna', $slugs, $v) === ['chile', 'vietna'], 'dois nomes');
+ok(wa_fluxo_casa_roteiros('1 e 9', $slugs, $v) === null, 'numero fora da lista nao escolhe nada');
+ok(wa_fluxo_casa_roteiros('2 pessoas e 1 crianca', $slugs, $v) === null, 'quantidade nao e escolha');
+ok(wa_fluxo_casa_roteiros('saida 21/04 e 06/05', $slugs, $v) === null, 'data nao e escolha');
+ok(wa_fluxo_casa_roteiros('o 2', $slugs, $v) === null, 'um so fica com a funcao do singular');
 // Caso real 10/12/2026: "1 para duas pessoas" foi para a equipe. Numero na
 // frente seguido de palavra vale pela posicao; quantidade ("2 pessoas") nao.
 ok(wa_fluxo_casa_roteiro('1 para duas pessoas', $slugs, $v) === 'chile', 'numero seguido de frase escolhe pela posicao');

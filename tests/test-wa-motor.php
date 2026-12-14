@@ -437,7 +437,7 @@ ok(wa_processar(clica('sim')) === 'fluxo', 'o botao da pergunta atual funciona')
 
 // (2) rajada: mensagem com hora ANTERIOR a entrega da pergunta atual
 zera();
-wa_processar(ev('mensagem', 'Olá! Vim pelo site e quero mais informações.'));
+wa_processar(ev('mensagem', 'Olá! Vim pelo site.'));
 $DB['po_wa_conversas'][0]['aguardando_desde'] = gmdate('c', time() + 5);   // a pergunta saiu depois
 $ENVIADAS = [];
 ok(wa_processar(ev('mensagem', 'Teste', ['ts' => time()])) === 'antes_da_pergunta', 'mensagem escrita antes da pergunta nao e respondida');

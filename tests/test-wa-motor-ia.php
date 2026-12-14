@@ -185,7 +185,7 @@ $DB = fx_banco_inicial(); $ENVIADAS = []; $QUERIES = [];
 fx_instala(); wa_motor_set_anuncios([]); ia(null);
 wa_processar(ev('oi, quero saber das viagens'));
 ia('equipe');
-wa_processar(ev('qual o valor?'));
+wa_processar(ev('posso levar meu cachorro?'));
 ok($IA_PEDIDOS && !isset($IA_PEDIDOS[0]['saidas']['material']), 'sem PDF na conversa, nada de "esta no PDF"');
 
 /* 13. Pedido de roteiro numa conversa da EQUIPE (caso real de 10/12): falou
@@ -242,5 +242,97 @@ wa_processar(ev('Ola!', ['ad_id' => 'AD1']));
 ok(conv()['estado'] === 'agendado', 'agendou');
 wa_processar(['tipo' => 'eco', 'wa_id' => $WA, 'wamid' => 'wamid.eco1', 'tipo_msg' => 'text', 'texto' => 'Oi, tudo bem? Te mando o roteiro.']);
 ok(conv()['estado'] === 'humano', 'a Lais respondeu: a apresentacao agendada nao sai');
+
+/* ---------- 14/12/2026: revisao das conversas desde 08/12 ---------- */
+function novo() {
+    $GLOBALS['DB'] = fx_banco_inicial(); $GLOBALS['ENVIADAS'] = []; $GLOBALS['QUERIES'] = [];
+    fx_instala(); wa_motor_set_anuncios([]); ia(null);
+}
+// O catalogo do fixture nao diz `ativo`: para o que le "a venda", os dois no site.
+function ativos() {
+    wa_motor_set_deps(['roteiros' => function () {
+        return array_map(function ($r) { return $r + ['ativo' => true]; }, fx_roteiros());
+    }]);
+}
+
+/* 14a. Pedido generico de informacao: casos reais */
+foreach (['Gostaria de informações.', 'Valor da viagem', 'Tenho interesse passe valores', 'Procuro información',
+          'Mais info gostaria do roteiro e orçamento', 'Quanto custa?', 'quais viagens vocês têm?'] as $f) {
+    ok(wa_pede_info($f), "pede informacao: $f");
+}
+foreach (['oi', 'bom dia', 'quero falar com a Laís', 'obrigada', ''] as $f) ok(!wa_pede_info($f), "nao pede informacao: $f");
+
+/* 14b. Primeiro contato pedindo informacao: a lista de viagens, nao o menu */
+novo();
+wa_processar(ev('Gostaria de informações.'));
+ok(conv()['card_atual'] === 'lista' && $IA_PEDIDOS === [], 'informacao no primeiro contato vai para a lista, sem IA');
+
+/* 14c. Nas boas-vindas, "Valor da viagem" segue o botao da lista (ia para a equipe) */
+novo();
+wa_processar(ev('oi'));
+ok(conv()['card_atual'] === 'boas', 'oi recebe as boas-vindas');
+ia('equipe');
+wa_processar(ev('Valor da viagem'));
+ok(conv()['card_atual'] === 'lista' && $IA_PEDIDOS === [], 'valor nas boas-vindas vai para a lista, a IA nem e chamada');
+
+/* 14d. Resposta automatica de empresa: o robo nao responde, nem cria ficha */
+ok(wa_resposta_automatica('🔔 Essa é uma mensagem automática. Em breve retornaremos.'), 'mensagem automatica');
+ok(wa_resposta_automatica('A Clinica X agradece o seu contato! Responderemos em breve.'), 'agradece o contato');
+ok(!wa_resposta_automatica('Recebi o roteiro, obrigada'), 'cliente agradecendo nao e automatica');
+novo();
+ok(wa_processar(ev('Olá! Essa é uma mensagem automática.')) === 'automatica' && !$DB['po_wa_conversas'] && !$DB['po_leads'] && !$ENVIADAS,
+   'resposta automatica nao gera conversa, ficha nem envio');
+
+/* 14e. Botao antigo tocado depois do fim: segue o botao, com a viagem de antes */
+inicio(0);
+ia('op_nao');
+wa_processar(ev('nesse periodo eu nao consigo ir'));
+ok(conv()['estado'] === 'encerrado', 'a conversa terminou');
+$ENVIADAS = [];
+wa_processar(clica('sim'));
+ok(conv()['card_atual'] === 'grupo' && $ENVIADAS && $ENVIADAS[0][2] === 'Ja viajou em grupo?', 'o clique antigo segue o botao (veio: ' . json_encode(textos()) . ')');
+
+/* 14f. Voltou respondendo a pergunta da data depois do fim (ultimo lembrete) */
+inicio(0);
+$DB['po_wa_conversas'][0]['estado'] = 'encerrado';
+$DB['po_wa_conversas'][0]['updated_at'] = gmdate('c', time() - 3600 * 30);
+ia('op_nao');
+$ENVIADAS = [];
+wa_processar(ev('consegui ler sim, mas a data não coincide com minhas férias'));
+ok($IA_PEDIDOS && strpos($IA_PEDIDOS[0]['pergunta'], 'A data') === 0, 'a mensagem e lida na pergunta da data');
+ok(textos() === ['Entendo. Quando houver outra data, avisamos.'], 'segue a saida de outras datas, sem boas-vindas (veio: ' . json_encode(textos()) . ')');
+
+/* 14g. Mais de tres dias depois: recomeca pela porta */
+inicio(0);
+$DB['po_wa_conversas'][0]['estado'] = 'encerrado';
+$DB['po_wa_conversas'][0]['updated_at'] = gmdate('c', time() - 86400 * 5);
+ia(null);
+wa_processar(ev('bom dia'));
+ok(conv()['card_atual'] === 'boas', 'conversa antiga recomeca nas boas-vindas');
+
+/* 14h. Rajada do primeiro contato: o texto que nomeia o roteiro chega atras do menu */
+novo(); ativos();
+$DB['po_wa_fluxo_versoes'][0]['grafo']['cards']['boas']['config']['atalhos'] = [
+    ['tipo' => 'roteiro', 'palavras' => [], 'destino' => 'pdf', 'saudacao' => 'Oi!']];
+wa_processar(ev('oi'));
+$DB['po_wa_conversas'][0]['aguardando_desde'] = gmdate('c', time() + 5);
+$ENVIADAS = [];
+$acao = wa_processar(ev('Gostaria de informações sobre o grupo para a Turquia', ['ts' => time()]));
+ok($acao !== 'antes_da_pergunta' && conv()['roteiro_slug'] === 'turquia', "a rajada com roteiro refaz a porta (deu: $acao)");
+ok($ENVIADAS && $ENVIADAS[0][0] === 'doc', 'e o PDF sai, sem segunda saudacao (veio: ' . json_encode($ENVIADAS) . ')');
+novo();
+wa_processar(ev('oi'));
+$DB['po_wa_conversas'][0]['aguardando_desde'] = gmdate('c', time() + 5);
+ok(wa_processar(ev('Teste', ['ts' => time()])) === 'antes_da_pergunta', 'rajada sem roteiro continua descartada');
+
+/* 14i. Dois roteiros na lista numerada (o card `roteiros`, como em producao): um PDF cada */
+novo(); ativos();
+$DB['po_wa_fluxo_versoes'][0]['grafo']['cards']['lista']['tipo'] = 'roteiros';
+wa_processar(ev('oi'));
+wa_processar(clica('rot'));
+$ENVIADAS = [];
+wa_processar(ev('1 e 2'));
+$docs = array_values(array_filter($ENVIADAS, function ($e) { return $e[0] === 'doc'; }));
+ok(count($docs) === 2, 'dois PDFs (veio: ' . json_encode($ENVIADAS) . ')');
 
 echo "test-wa-motor-ia OK\n";

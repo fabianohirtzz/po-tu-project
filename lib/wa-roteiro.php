@@ -73,6 +73,12 @@ const WA_VAZIAS = [
     'de','da','do','das','dos','e','com','o','a','os','as','em',
     'melhor','roteiro','viagem','pelo','pela',
     'caminhos','tesouros','deserto','encantos','floracao','terra',
+    /* Adjetivos de titulo (14/12/2026). O anuncio da Puglia termina em "peca o
+       roteiro completo", e "completo" casava com "Vietna Completo com
+       Tailandia": dois roteiros, nenhum escolhido, e ~35 leads do anuncio
+       receberam o menu generico. Nenhum identifica viagem sozinho. */
+    'completo','completa','autentica','autentico','belissimo','belissima','fascinante',
+    'especial','incrivel','inesquecivel','classico','classica',
 ];
 
 /* Compara duas palavras ja normalizadas tolerando so o plural em "s". E o
@@ -141,6 +147,40 @@ function wa_match_roteiros($texto, $roteiros) {
 function wa_roteiro_unico($texto, $roteiros) {
     $a = wa_match_roteiros($texto, $roteiros);
     return count($a) === 1 ? $a[0] : null;
+}
+
+/* O roteiro de que um ANUNCIO fala, ou null (14/12/2026). Pura.
+   $anuncio: ['headline' => ..., 'body' => ...] (o referral da Meta).
+   1. O TITULO sozinho: e curto e nomeia a viagem ("Puglia em grupo, saindo de
+      Florianopolis"), sem o texto de venda que cita outras palavras.
+   2. Titulo + texto, um roteiro so.
+   3. Titulo + texto com mais de um: vence o que casa MAIS palavras distintas
+      da frase, se for um so. Empate continua sendo nada: errar o PDF do
+      anuncio e pior que o menu. */
+function wa_roteiro_do_anuncio($anuncio, $roteiros) {
+    $titulo = trim((string) ($anuncio['headline'] ?? ''));
+    $tudo = trim($titulo . ' ' . (string) ($anuncio['body'] ?? ''));
+    if ($titulo !== '' && ($s = wa_roteiro_unico($titulo, $roteiros)) !== null) return $s;
+    if ($tudo === '') return null;
+    $achados = wa_match_roteiros($tudo, $roteiros);
+    if (count($achados) === 1) return $achados[0];
+    if (count($achados) < 2) return null;
+    $palavras = array_unique(array_filter(explode(' ', wa_normaliza($tudo)), function ($p) {
+        return strlen($p) >= 4 && !wa_eh_vazia($p);
+    }));
+    $pontos = [];
+    foreach ($roteiros as $r) {
+        if (!in_array($r['slug'] ?? null, $achados, true)) continue;
+        $n = 0;
+        $tokens = wa_tokens_do_roteiro($r);
+        foreach ($palavras as $p) {
+            foreach ($tokens as $tok) if (wa_mesma_palavra($p, $tok)) { $n++; break; }
+        }
+        $pontos[$r['slug']] = $n;
+    }
+    arsort($pontos);
+    $v = array_values($pontos);
+    return (count($v) >= 2 && $v[0] > $v[1]) ? (string) array_key_first($pontos) : null;
 }
 
 /* Data de partida do roteiro, em 'YYYY-MM-DD', ou null. Pura.

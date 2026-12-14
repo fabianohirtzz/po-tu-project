@@ -152,10 +152,10 @@ wa_processar(ev('mensagem', '', ['tipo_msg' => 'audio']));
 ok(($DB['po_wa_conversas'][0]['card_atual'] ?? null) === 'boas', 'veredito de outra mensagem nao vira texto');
 unset($GLOBALS['WA_IA_VEREDITO']);
 
-/* Frase que casa DOIS roteiros nao escolhe (wa_roteiro_unico devolve null):
-   mandar o PDF errado e pior que perguntar. */
-ok(primeira('quero o chile e a turquia')['card'] === 'boas',
-    'frase que nomeia dois roteiros nao dispara o atalho: vai para o menu');
+/* Frase que casa DOIS roteiros (14/12/2026, contrato invertido: "Puglia e
+   Balcas" ia para a equipe): o atalho dispara com os dois, um PDF cada. */
+ok(primeira('quero o chile e a turquia')['card'] !== 'boas',
+    'frase que nomeia dois roteiros dispara o atalho de roteiro');
 
 /* ---------- a saudacao sai ANTES do salto ---------- */
 $e = enviadas('quero o chile');
@@ -273,7 +273,9 @@ ok(($DB['po_wa_anuncios'][0]['ad_id'] ?? '') === 'ad-9' && ($DB['po_wa_anuncios'
 // texto do anuncio que nomeia DOIS roteiros nao escolhe nem aprende
 ti_prep(ti_grafo());
 wa_processar(ev('mensagem', $PADRAO, ['ad_id' => 'ad-8', 'anuncio_texto' => 'Turquia e Chile em 2027']));
-ok(($DB['po_wa_conversas'][0]['card_atual'] ?? null) === 'boas', 'anuncio de dois roteiros: boas-vindas');
+// e a mensagem padrao do anuncio ("mais informacoes") vai para a lista de
+// viagens, nao para o menu (14/12/2026).
+ok(($DB['po_wa_conversas'][0]['card_atual'] ?? null) === 'lista', 'anuncio de dois roteiros: a lista de viagens');
 ok(empty($DB['po_wa_anuncios']), 'e nada e aprendido');
 
 // roteiro do anuncio fora da venda: o atalho `encerrado` (lista de espera)
