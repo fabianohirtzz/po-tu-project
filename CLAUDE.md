@@ -286,8 +286,8 @@ Português. Sem travessões, sem emojis. Números concretos. Tom de confiança e
 > segue o botão. (5) **Resposta à pergunta de antes** até 3 dias depois do fim ("a data não coincide com minhas férias") é lida na
 > pergunta que ficou aberta (`wa_fluxo_card_da_pergunta`). (6) **Rajada do 1º contato** com roteiro chegando atrás do menu refaz a porta.
 > (7) **Resposta automática de empresa** não recebe resposta nem vira ficha (`wa_resposta_automatica`). IA: "só tem essa data?" é
-> outras datas; "achei caro" é equipe. **Pendente da cliente:** o card 004 começa com "Perfeito!", que soa mal para quem diz que
-> achou caro; trocar o texto na aba Fluxo e publicar.
+> outras datas; "achei caro" é equipe. **Triagem versão 10 (14/12, no ar):** o card 004 trocou "Perfeito!" por "Obrigado pela mensagem!"
+> (soava mal para quem diz que achou caro). v10 = cópia da v9 com só esse texto, conferido por diferença de grafo; rascunho igual.
 > **Triagem versão 9 (08/12):** card 004 "Atendimento humano" fala em "nossa equipe", não mais no nome da Laís (nenhum
 > texto do fluxo cita o nome dela). v9 = cópia da v8 com só esse texto trocado, conferido por diferença de grafo.
 >
